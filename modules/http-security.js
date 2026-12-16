@@ -99,6 +99,22 @@ async function readRawBody(req, limitBytes) {
   return Buffer.concat(chunks);
 }
 
+function configureHttpServerSecurity(server, options = {}) {
+  const positiveInteger = (value, fallback) => {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+  };
+  server.requestTimeout = positiveInteger(options.requestTimeoutMs, 120000);
+  server.headersTimeout = Math.min(
+    positiveInteger(options.headersTimeoutMs, 15000),
+    server.requestTimeout
+  );
+  server.keepAliveTimeout = positiveInteger(options.keepAliveTimeoutMs, 5000);
+  server.maxHeadersCount = positiveInteger(options.maxHeadersCount, 100);
+  server.maxRequestsPerSocket = positiveInteger(options.maxRequestsPerSocket, 1000);
+  return server;
+}
+
 function createJsonBodyReader(maxBodyBytes) {
   return async function readBody(req) {
     const buffer = await readRawBody(req, maxBodyBytes);
@@ -164,7 +180,21 @@ function shouldRejectMutation(req, appBaseUrl) {
   return stateChangingMethods.has(req.method) && !isTrustedMutationOrigin(req, appBaseUrl);
 }
 
+function publicHttpError(error, traceId = "") {
+  const parsedStatus = Number(error?.status || 500);
+  const status = parsedStatus >= 400 && parsedStatus <= 599 ? parsedStatus : 500;
+  const message = status >= 500
+    ? "Interne serverfout. Probeer het later opnieuw."
+    : String(error?.message || "Verzoek kon niet worden verwerkt.");
+  return {
+    status,
+    body: { error: message, ...(traceId ? { traceId } : {}) }
+  };
+}
+
 module.exports = {
+  configureHttpServerSecurity,
+  publicHttpError,
   stateChangingMethods,
   requestHost,
   configuredAppHost,

@@ -161,6 +161,7 @@ class DemoMeosStore {
     this.people = Array.isArray(options.people) ? clone(options.people) : [];
     this.processVerbals = Array.isArray(options.processVerbals) ? clone(options.processVerbals).map((entry) => normalizeProcessVerbal(entry)) : [];
     this.generalNotes = new Map();
+    this.maxProcessVerbals = options.maxProcessVerbals ?? Infinity;
     this.persistCaseData = Boolean(options.persistCaseData);
     this.caseDataPath = path.resolve(options.caseDataPath || process.env.MEOS_CASE_DATA_PATH || "meos-case-data.json");
     this.persistenceReady = null;
@@ -336,6 +337,9 @@ class DemoMeosStore {
 
   async addProcessVerbal(processVerbal = {}) {
     await this.ensurePersistedState();
+    if (this.processVerbals.length >= this.maxProcessVerbals) {
+      throw Object.assign(new Error("This preview session has reached its report limit."), { status: 409 });
+    }
     const nextProcessVerbal = normalizeProcessVerbal(processVerbal);
     this.processVerbals = [nextProcessVerbal, ...this.processVerbals];
     await this.persistState();

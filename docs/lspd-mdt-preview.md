@@ -20,9 +20,10 @@ LSPD_MDT_PUBLIC_DEMO=true
 ```
 
 Er is geen Discord callback, botrol of accountkoppeling nodig. De test gebruikt
-de aanduiding `Public preview` en start met een leeg register in het geheugen. Toevoegingen kunnen
-tijdens het testen worden opgeslagen, maar verdwijnen na een herstart van de
-service. Echte MEOS-, FiveM- en auditgegevens zijn niet bereikbaar via deze host.
+de aanduiding `Public preview` en een eigen leeg register per browsersessie. De
+hostgebonden sessiecookie is een uur geldig. Een sessie kan maximaal 12 rapporten
+opslaan. Notities en rapporten vervallen bij uitloggen, na een uur of bij een
+herstart van de service. Er zijn maximaal 128 gelijktijdige demosessies. Echte MEOS-, FiveM- en auditgegevens zijn niet bereikbaar via deze host.
 
 Maak voor `meos2.orpoverheid.nl` dezelfde DNS-record aan als voor
 `meos.orpoverheid.nl`. Caddy stuurt beide hosts door naar dezelfde Node-service;

@@ -892,9 +892,14 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
     assert.equal(lspdSessionPayload.profile.name, "Public preview");
     assert.equal(lspdSessionPayload.profile.organizationKey, "lspd");
     assert.ok(lspdSessionPayload.csrfToken);
+    const setCookie = lspdSession.headers.get("set-cookie");
+    assert.match(setCookie, /^lspd_preview=.*HttpOnly.*SameSite=Lax/);
+    assert.doesNotMatch(setCookie, /Domain=/i);
+    const cookie = setCookie.split(";")[0];
+    const demoHeaders = { "x-forwarded-host": "meos2.orpoverheid.nl", cookie };
 
     const lspdData = await fetch(`${overheidBaseUrl}/api/meos/data`, {
-      headers: { "x-forwarded-host": "meos2.orpoverheid.nl" }
+      headers: demoHeaders
     });
     assert.equal(lspdData.status, 200);
     const lspdDataPayload = await lspdData.json();
@@ -914,12 +919,43 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
         "x-forwarded-host": "meos2.orpoverheid.nl",
         origin: overheidBaseUrl,
         "content-type": "application/json",
+        cookie,
         "x-meos-csrf": lspdSessionPayload.csrfToken
       },
       body: JSON.stringify({ note: "Public demo note" })
     });
     const lspdSaveNoteBody = await lspdSaveNote.text();
     assert.equal(lspdSaveNote.status, 200, lspdSaveNoteBody);
+    const other = await fetch(overheidBaseUrl + "/api/meos/session", {
+      headers: { "x-forwarded-host": "meos2.orpoverheid.nl" }
+    });
+    const otherCookie = other.headers.get("set-cookie").split(";")[0];
+    assert.notEqual(otherCookie, cookie);
+    assert.notEqual((await other.json()).csrfToken, lspdSessionPayload.csrfToken);
+    const noteUrl = overheidBaseUrl + "/api/meos/general-note";
+    const noteFor = async value => {
+      const result = await fetch(noteUrl, { headers: { ...demoHeaders, cookie: value } });
+      assert.equal(result.status, 200);
+      return (await result.json()).note;
+    };
+    assert.equal(await noteFor(cookie), "Public demo note");
+    assert.equal(await noteFor(otherCookie), "");
+    const wrongToken = await fetch(noteUrl, {
+      method: "PUT",
+      headers: { ...demoHeaders, cookie: otherCookie, origin: overheidBaseUrl,
+        "content-type": "application/json", "x-meos-csrf": lspdSessionPayload.csrfToken },
+      body: JSON.stringify({ note: "Must not save" })
+    });
+    assert.equal(wrongToken.status, 403);
+    assert.equal(await noteFor(otherCookie), "");
+    const logout = await fetch(overheidBaseUrl + "/api/meos/logout", {
+      method: "POST",
+      headers: { ...demoHeaders, origin: overheidBaseUrl, "x-meos-csrf": lspdSessionPayload.csrfToken }
+    });
+    assert.equal(logout.status, 204);
+    assert.match(logout.headers.get("set-cookie"), /^lspd_preview=.*Max-Age=0/);
+    assert.equal((await fetch(noteUrl, { headers: demoHeaders })).status, 401);
+    assert.equal(await noteFor(otherCookie), "");
 
     const lspdDebug = await fetch(`${overheidBaseUrl}/api/meos/session/debug`, {
       headers: { "x-forwarded-host": "meos2.orpoverheid.nl" }
@@ -931,6 +967,13 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
       redirect: "manual"
     });
     assert.equal(lspdDashboard.status, 200);
+    const policy = lspdDashboard.headers.get("content-security-policy");
+    assert.match(policy, /default-src 'none'/);
+    assert.match(policy, /connect-src 'self';/);
+    assert.match(policy, /form-action 'self'/);
+    assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+    assert.equal(lspdDashboard.headers.get("referrer-policy"), "no-referrer");
+    assert.match(lspdDashboard.headers.get("cache-control"), /no-store/);
     assert.match(await lspdDashboard.text(), /LSPD Mobile Data Terminal/);
 
     for (const asset of ["/lspd.css", "/lspd/locale.js", "/assets/lspd-logo.png"]) {

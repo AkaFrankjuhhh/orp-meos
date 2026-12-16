@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { URLSearchParams } = require("node:url");
-const { createHttpResponder, createJsonBodyReader, serveWhitelistedStatic, shouldRejectMutation } = require("./modules/http-security");
+const { createHttpResponder, createJsonBodyReader, configureHttpServerSecurity, serveWhitelistedStatic, shouldRejectMutation, publicHttpError } = require("./modules/http-security");
 const { portalIdentityForDiscordId, hasPortalIdentityDatabase, portalPersonDisplayName } = require("./modules/side-tasks-portal-identity");
 const { createMeosApiRoutes } = require("./modules/meos-api-routes");
 const { createMeosStore, getMeosStore, meosStoreConfigFromEnv } = require("./modules/meos-store");
@@ -65,45 +65,77 @@ const meosRateLimitHits = new Map();
 const defaultMeosDeleteRoleIds = ["1426544463043362937"];
 const wetboekApiCache = new Map();
 const meosAuditStore = createMeosAuditStore();
-const lspdDemoStore = createMeosStore({
-  dataSource: "demo",
-  cacheTtlMs: 0,
-  persistCaseData: false,
-  runtime: false
-});
-Object.assign(lspdDemoStore.source, {
-  label: "LSPD public demo records",
-  publicDemo: true
-});
-Object.assign(lspdDemoStore.store.source, {
-  label: "LSPD public demo records",
-  publicDemo: true
-});
-const lspdDemoSession = {
-  id: "lspd-public-demo",
-  publicDemo: true,
-  csrfToken: crypto.randomBytes(32).toString("hex"),
-  createdAt: new Date().toISOString(),
-  authorizationCheckedAt: Date.now(),
-  expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
-  profile: {
-    name: "Public preview",
-    rank: "",
-    serviceNumber: "",
-    avatarUrl: "/assets/lspd-logo.png?v=20261005",
-    organizationKey: "lspd",
-    matchedOrganizations: ["lspd"],
-    identityLinkedBy: "public_demo",
-    permissions: {
-      canViewEntries: true,
-      canWriteEntries: true,
-      canDeleteEntries: false,
-      canViewAudit: false,
-      canViewAllProcessVerbals: true,
-      canViewDataHealth: true
+const lspdSessions = new Map();
+const lspdSessionCookie = "lspd_preview";
+const lspdSessionTtlSeconds = 60 * 60;
+
+function createLspdSession() {
+  const lspdDemoStore = createMeosStore({
+    dataSource: "demo",
+    cacheTtlMs: 0,
+    persistCaseData: false,
+    maxProcessVerbals: 12,
+    runtime: false
+  });
+  Object.assign(lspdDemoStore.source, {
+    label: "LSPD public demo records",
+    publicDemo: true
+  });
+  Object.assign(lspdDemoStore.store.source, {
+    label: "LSPD public demo records",
+    publicDemo: true
+  });
+  return {
+    id: crypto.randomBytes(32).toString("hex"),
+    demoStore: lspdDemoStore,
+    publicDemo: true,
+    csrfToken: crypto.randomBytes(32).toString("hex"),
+    createdAt: new Date().toISOString(),
+    authorizationCheckedAt: Date.now(),
+    expiresAt: Date.now() + lspdSessionTtlSeconds * 1000,
+    profile: {
+      name: "Public preview",
+      rank: "",
+      serviceNumber: "",
+      avatarUrl: "/assets/lspd-logo.png?v=20261005",
+      organizationKey: "lspd",
+      matchedOrganizations: ["lspd"],
+      identityLinkedBy: "public_demo",
+      permissions: {
+        canViewEntries: true,
+        canWriteEntries: true,
+        canDeleteEntries: false,
+        canViewAudit: false,
+        canViewAllProcessVerbals: true,
+        canViewDataHealth: true
+      }
     }
+  };
+}
+
+function expireLspdSessions() {
+  const now = Date.now();
+  for (const [id, session] of lspdSessions) {
+    if (session.expiresAt <= now) lspdSessions.delete(id);
   }
-};
+}
+setInterval(expireLspdSessions, 60000).unref();
+
+function getLspdSession(req, res) {
+  const id = parseCookies(req)[lspdSessionCookie];
+  const current = lspdSessions.get(id);
+  if (current?.expiresAt > Date.now()) return current;
+  // Only the session endpoint can allocate an anonymous workspace.
+  if (!res) return null;
+  expireLspdSessions();
+  if (lspdSessions.size >= 128 || !meosRateLimitAllows(req, "lspd-session", 20, 60000)) {
+    throw meosRateLimitError("Please retry the preview later.");
+  }
+  const session = createLspdSession();
+  lspdSessions.set(session.id, session);
+  res.setHeader("Set-Cookie", hostAuthCookie(lspdSessionCookie, session.id, lspdSessionTtlSeconds, req));
+  return session;
+}
 
 function loadEnv() {
   const envPath = path.join(__dirname, ".env");
@@ -197,8 +229,8 @@ function rememberMeosSession(profile) {
   return sessionId;
 }
 
-function getMeosSession(req) {
-  if (isLspdPublicDemoRequest(req)) return lspdDemoSession;
+function getMeosSession(req, res) {
+  if (isLspdPublicDemoRequest(req)) return getLspdSession(req, res);
   cleanupMeosSessions();
   const cookies = parseCookies(req);
   const sessionId = String(cookies[meosSessionCookieName] || "").trim();
@@ -323,6 +355,10 @@ async function readMeosAuditLog(options = {}) {
 
 function deleteMeosSession(req) {
   const cookies = parseCookies(req);
+  if (isLspdPublicDemoRequest(req)) {
+    lspdSessions.delete(cookies[lspdSessionCookie]);
+    return;
+  }
   const sessionId = String(cookies[meosSessionCookieName] || "").trim();
   if (sessionId) meosSessions.delete(sessionId);
 }
@@ -350,7 +386,7 @@ function isLspdPublicDemoRequest(req) {
 
 const selectOrpStore = createOrpStores();
 function meosStoreForRequest(req, session, action) {
-  if (isLspdPublicDemoRequest(req)) return lspdDemoStore;
+  if (isLspdPublicDemoRequest(req)) return session.demoStore;
   return selectOrpStore(forwardedHost(req), session, action) || getMeosStore();
 }
 
@@ -364,6 +400,20 @@ function isMeosPageRoute(pathname) {
   return ["dashboard", "personen", "voertuigen", "arrestatiebevelen", "proces-verbaal", "procesverbaal", "pv", "aangifte", "auditlog", "audit", "databron", "at"].includes(firstSegment);
 }
 
+// This UI uses external modules and stylesheets, and all API requests go to this host.
+function writeMeosAssetHeaders(res, status, headers = {}) {
+  if (!headers["Content-Type"]?.startsWith("text/html")) return writeHeadSecure(res, status, headers);
+  writeHeadSecure(res, status, {
+    ...headers,
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": [
+      "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
+      "img-src 'self' data: https://cdn.discordapp.com https://*.discordapp.com",
+      "connect-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"
+    ].join("; ")
+  });
+}
+
 function serveMeosStatic(req, res, url) {
   const lspdMdt = isLspdMdtHost(req);
   const meosStaticPaths = new Set(["/", "/meos", "/meos.html", "/meos.css", "/meos.js", "/lspd.html", "/lspd.css"]);
@@ -373,7 +423,7 @@ function serveMeosStatic(req, res, url) {
   const isMeosShell = ["/", "/meos", "/meos.html"].includes(url.pathname) || isMeosPage;
   if (isMeosHost(req)) {
     if (!meosStaticPaths.has(url.pathname) && !isMeosAsset && !isMeosFeatureScript && !isMeosPage) return false;
-    if (isMeosShell && !getMeosSession(req)) {
+    if (isMeosShell && !isLspdPublicDemoRequest(req) && !getMeosSession(req)) {
       writeHeadSecure(res, 302, {
         Location: `/api/meos/login?returnTo=${encodeURIComponent(safeMeosReturnTo(url.pathname))}`
       });
@@ -391,7 +441,7 @@ function serveMeosStatic(req, res, url) {
     root: __dirname,
     requested,
     res,
-    writeHeadSecure,
+    writeHeadSecure: writeMeosAssetHeaders,
     publicRootFiles,
     versioned: url.searchParams.has("v"),
     isAllowedFeatureScript: (relativePath) => /^(?:meos|lspd)\/(?:[^/]+|pages\/[^/]+)\.js$/.test(relativePath)
@@ -441,6 +491,7 @@ function meosErrorResponseHeaders(req, error) {
 }
 
 function clearMeosSessionCookie(req = null) {
+  if (req && isLspdPublicDemoRequest(req)) return [clearHostCookie(lspdSessionCookie, req)];
   return [clearHostCookie(meosSessionCookieName, req), clearCookie(meosSessionCookieName, req)];
 }
 
@@ -687,7 +738,7 @@ async function meosProfileForDiscordUser(user, matches = [], member = {}) {
 }
 
 async function discordFetch(url, options = {}) {
-  const response = await fetch(url, options);
+  const response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(10000) });
   const text = await response.text();
   let body = null;
   try {
@@ -742,6 +793,13 @@ async function getGuildMemberAsBot(discordId) {
   });
 }
 
+function requireCurrentMeosSession(session) {
+  // A concurrent logout, revocation or expiry must also win against a delayed role refresh.
+  if (meosSessions.get(session.id) !== session || session.expiresAt <= Date.now()) {
+    throw Object.assign(new Error("Je MEOS-sessie is verlopen."), { status: 401 });
+  }
+}
+
 async function refreshMeosSessionAuthorization(session, options = {}) {
   if (session?.publicDemo) return session;
   if (!session?.profile?.discordId) {
@@ -773,6 +831,7 @@ async function refreshMeosSessionAuthorization(session, options = {}) {
       error.status = 401;
       throw error;
     }
+    requireCurrentMeosSession(session);
     const person = identity.person;
     session.profile = {
       ...session.profile,
@@ -787,7 +846,6 @@ async function refreshMeosSessionAuthorization(session, options = {}) {
       permissions: meosPermissionsForMember(roles, organizationPriority, session.profile.discordId)
     };
     session.authorizationCheckedAt = now;
-    meosSessions.set(session.id, session);
     return session;
   } catch (error) {
     if (error.status === 404 || (error.status === 401 && !String(error.message || "").includes("BOT_TOKEN"))) {
@@ -796,7 +854,8 @@ async function refreshMeosSessionAuthorization(session, options = {}) {
       revoked.status = 401;
       throw revoked;
     }
-    if (now - lastCheckedAt >= meosAuthorizationMaxStaleMs) {
+    requireCurrentMeosSession(session);
+    if (Date.now() - lastCheckedAt >= meosAuthorizationMaxStaleMs) {
       const stale = new Error("MEOS kon je Discord-rollen niet veilig opnieuw controleren. Probeer later opnieuw in te loggen.");
       stale.status = 503;
       throw stale;
@@ -1095,6 +1154,7 @@ async function fetchWetboekApiJson(apiPath) {
   try {
     const response = await fetch(targetUrl, {
       headers: wetboekApiHeaders(),
+      redirect: "error",
       signal: controller.signal
     });
     const text = await response.text();
@@ -1105,7 +1165,7 @@ async function fetchWetboekApiJson(apiPath) {
       payload = { error: text || "Wetboek API gaf geen geldige JSON terug." };
     }
     if (!response.ok) {
-      const error = new Error(payload?.error || payload?.message || `Wetboek API fout ${response.status}`);
+      const error = new Error("Wetboek is tijdelijk niet beschikbaar.");
       error.status = response.status;
       throw error;
     }
@@ -1121,6 +1181,7 @@ async function sendMeosWetboekResponse(req, res, action, details, handler) {
   if (!session) return true;
   try {
     await refreshMeosSessionAuthorization(session);
+    requireMeosPermission(session, "canViewEntries");
     const payload = await handler(session);
     await appendMeosAudit(req, session, action, details);
     sendJson(res, 200, {
@@ -1132,13 +1193,14 @@ async function sendMeosWetboekResponse(req, res, action, details, handler) {
   } catch (error) {
     await appendMeosAudit(req, session, `${action}.failed`, {
       ...details,
-      error: error.message || "Wetboek data ophalen is mislukt.",
+      error: "Wetboek data ophalen is mislukt.",
       status: error.status || 502
     }).catch((auditError) => console.error("MEOS auditfout:", auditError.message || auditError));
     console.error(`MEOS Wetboek API ${action} mislukt:`, error.message || error);
-    sendJson(res, error.status || 502, {
+    const publicError = publicHttpError({ status: error.status || 502, message: error.message });
+    sendJson(res, publicError.status, {
       ok: false,
-      error: error.message || "Wetboek data ophalen is mislukt."
+      ...publicError.body
     }, meosErrorResponseHeaders(req, error));
   }
   return true;
@@ -1149,6 +1211,12 @@ async function sendMeosStoreResponse(req, res, action, details, handler, options
   if (!session) return true;
   try {
     await refreshMeosSessionAuthorization(session);
+    requireMeosPermission(session, "canViewEntries");
+    if (["people.list", "people.detail", "search"].includes(action) &&
+        orpAccess(forwardedHost(req), session) !== "none" &&
+        !meosRateLimitAllows(req, "meos-register", 50, 60000, meosRateLimitIdentity(session))) {
+      throw meosRateLimitError("Te veel registerverzoeken met dit account. Wacht even en probeer opnieuw.");
+    }
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
     const store = meosStoreForRequest(req, session, action);
     const scoped = store.scoped?.(session, action, details, null, req.headers["x-meos-background"]) || store;
@@ -1163,13 +1231,14 @@ async function sendMeosStoreResponse(req, res, action, details, handler, options
   } catch (error) {
     await appendMeosAudit(req, session, `${action}.failed`, {
       ...details,
-      error: error.message || "MEOS data ophalen is mislukt.",
+      error: "MEOS data ophalen is mislukt.",
       status: error.status || 500
     }).catch((auditError) => console.error("MEOS auditfout:", auditError.message || auditError));
     console.error(`MEOS API ${action} mislukt:`, error.message || error);
-    sendJson(res, error.status || 500, {
+    const publicError = publicHttpError(error);
+    sendJson(res, publicError.status, {
       ok: false,
-      error: error.message || "MEOS data ophalen is mislukt."
+      ...publicError.body
     }, meosErrorResponseHeaders(req, error));
   }
   return true;
@@ -1192,6 +1261,7 @@ async function sendMeosMutationResponse(req, res, action, details, handler, opti
     requireMeosCsrf(req, session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
     const body = options.readBody === false ? {} : await readMeosBody(req);
+    if (!session.publicDemo) requireCurrentMeosSession(session);
     const store = meosStoreForRequest(req, session, action);
     const scoped = store.scoped?.(session, action, details, body) || store;
     const payload = await handler(scoped, session, body);
@@ -1218,13 +1288,14 @@ async function sendMeosMutationResponse(req, res, action, details, handler, opti
   } catch (error) {
     await appendMeosAudit(req, session, `${action}.failed`, {
       ...details,
-      error: error.message || "MEOS wijziging opslaan is mislukt.",
+      error: "MEOS wijziging opslaan is mislukt.",
       status: error.status || 500
     }).catch((auditError) => console.error("MEOS auditfout:", auditError.message || auditError));
     console.error(`MEOS API ${action} mislukt:`, error.message || error);
-    sendJson(res, error.status || 500, {
+    const publicError = publicHttpError(error);
+    sendJson(res, publicError.status, {
       ok: false,
-      error: error.message || "MEOS wijziging opslaan is mislukt."
+      ...publicError.body
     }, meosErrorResponseHeaders(req, error));
   }
   return true;
@@ -1541,6 +1612,8 @@ const server = http.createServer((req, res) => {
     sendJson(res, 500, { error: "Interne serverfout" });
   });
 });
+
+configureHttpServerSecurity(server);
 
 server.listen(port, bindHost, () => {
   console.log(`ORP Overheid router draait op ${appBaseUrl}`);

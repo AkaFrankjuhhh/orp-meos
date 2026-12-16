@@ -2,6 +2,17 @@
 
 const crypto = require("node:crypto");
 
+function browserProfile(profile) {
+  if (!profile) return null;
+  const { name, rank, serviceNumber, organizationKey, avatarUrl, discordId, permissions } = profile;
+  return { name, rank, serviceNumber, organizationKey, avatarUrl, discordId, permissions };
+}
+
+function browserSource(source = {}) {
+  const { type, label, live, configured, searchOnly, stale, publicDemo, capabilities } = source;
+  return { type: type || source.dataSource, label, live, configured, searchOnly, stale, publicDemo, capabilities };
+}
+
 function createMeosApiRoutes(context = {}) {
   const {
     requireMeosApiSession,
@@ -129,27 +140,19 @@ function createMeosApiRoutes(context = {}) {
       const session = requireMeosApiSession(req, res);
       if (!session) return true;
       await refreshMeosSessionAuthorization(session);
-      await appendMeosAudit(req, session, "session.debug", {});
+      const allowed = session.profile?.permissions?.canViewDataHealth === true;
+      await appendMeosAudit(req, session, "session.debug", { status: allowed ? 200 : 403 });
+      if (!allowed) {
+        sendJson(res, 403, { ok: false, error: "Geen toegang tot sessiediagnostiek." });
+        return true;
+      }
       sendJson(res, 200, {
         ok: true,
         authenticated: true,
-        dataSource: meosSourceForSession(req, session),
+        dataSource: browserSource(meosSourceForSession(req, session)),
         session: {
           createdAt: session.createdAt,
           expiresAt: new Date(session.expiresAt).toISOString()
-        },
-        profile: {
-          name: session.profile?.name || "",
-          rank: session.profile?.rank || "",
-          serviceNumber: session.profile?.serviceNumber || "",
-          organizationKey: session.profile?.organizationKey || "",
-          matchedOrganizations: session.profile?.matchedOrganizations || [],
-          discordId: session.profile?.discordId || "",
-          discordUsername: session.profile?.discordUsername || "",
-          portalPersonId: session.profile?.portalPersonId || "",
-          identityLinkedBy: session.profile?.identityLinkedBy || "",
-          portalNickname: session.profile?.portalNickname || "",
-          permissions: session.profile?.permissions || {}
         }
       });
       return true;
@@ -187,7 +190,8 @@ function createMeosApiRoutes(context = {}) {
     if (url.pathname === "/api/meos/data" && req.method === "GET") {
       await sendMeosStoreResponse(req, res, "data.snapshot", {}, async (store) => {
         const snapshot = await store.snapshot();
-        return { data: snapshot };
+        const { dataSource, generatedAt, people, vehicles, warrants } = snapshot;
+        return { data: { dataSource: browserSource(dataSource), generatedAt, people, vehicles, warrants } };
       });
       return true;
     }
@@ -440,20 +444,20 @@ function createMeosApiRoutes(context = {}) {
     }
 
     if (url.pathname === "/api/meos/session" && req.method === "GET") {
-      const session = getMeosSession(req);
       try {
+        const session = getMeosSession(req, res);
         if (session) await refreshMeosSessionAuthorization(session);
         sendJson(res, 200, {
           authenticated: Boolean(session),
           csrfToken: session?.csrfToken || "",
-          profile: session?.profile || null
+          profile: browserProfile(session?.profile)
         });
       } catch (error) {
         sendJson(res, error.status || 401, {
           authenticated: false,
           csrfToken: "",
           profile: null,
-          error: error.message || "MEOS login is niet meer geldig."
+          error: error.status === 429 ? "Please retry the preview later." : "MEOS login is niet meer geldig."
         }, { "Set-Cookie": clearMeosSessionCookie(req) });
       }
       return true;
@@ -474,7 +478,7 @@ function createMeosApiRoutes(context = {}) {
       } catch (error) {
         sendJson(res, error.status || 403, {
           ok: false,
-          error: error.message || "MEOS logout is geweigerd."
+          error: "MEOS logout is geweigerd."
         });
       }
       return true;
