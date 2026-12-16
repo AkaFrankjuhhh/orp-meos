@@ -417,6 +417,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
         headers: { Accept: "application/json" },
         credentials: "same-origin"
       });
+      if (response.status === 401) return false;
       if (!response.ok) throw new Error(`MEOS sessie ophalen mislukt (${response.status})`);
       const payload = await response.json();
       setMeosCsrfToken(payload.csrfToken || "");
@@ -426,7 +427,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     } catch {
       setMeosCsrfToken("");
       renderMeosProfile(null, false);
-      return false;
+      throw new Error("MEOS-sessie is niet beschikbaar.");
     }
   }
 
@@ -1335,7 +1336,10 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     try {
       const payload = await apiJson("/api/meos/data");
       const data = payload.data || {};
-      meosDataSource = data.dataSource || null;
+      if (!["orp", "demo", "fivem"].includes(data.dataSource?.type)) {
+        throw new Error("Onbekende MEOS-databron.");
+      }
+      meosDataSource = data.dataSource;
       meosDataLoaded = true;
       meosDataError = "";
       setMeosPeople(data.people || []);
@@ -3496,16 +3500,16 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
   }
 
   async function init() {
-    applyTheme(preferredTheme());
-    renderMeosProfile(null, false);
-    bindInterfaceGuards();
-    bindEvents();
-    const authenticated = await loadMeosSession();
-    if (!authenticated) {
-      window.location.replace(`/api/meos/login?returnTo=${encodeURIComponent(window.location.pathname || "/dashboard")}`);
-      return;
-    }
     try {
+      applyTheme(preferredTheme());
+      renderMeosProfile(null, false);
+      bindInterfaceGuards();
+      bindEvents();
+      const authenticated = await loadMeosSession();
+      if (!authenticated) {
+        window.location.replace(`/api/meos/login?returnTo=${encodeURIComponent(window.location.pathname || "/dashboard")}`);
+        return;
+      }
       await loadMeosData();
       if (usesCitizenSearch() && !searchOnly()) enableDrafts(processVerbalDraftFromForm, (row, form) => {
         if (form.isConnected && !form.closest("#meosProcessVerbalModal") && form.closest(".meos-page.active")) {
@@ -3530,8 +3534,10 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       }
       await loadGeneralNote();
       applyRouteFromLocation();
+      document.dispatchEvent(new Event("meos:ready"));
     } catch {
-      setPage("dashboard", { updateUrl: false });
+      if (isLspdVariant) setPage("dashboard", { updateUrl: false });
+      else document.dispatchEvent(new Event("meos:failed"));
     }
   }
 

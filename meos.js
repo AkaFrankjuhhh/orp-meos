@@ -1,1 +1,1 @@
-import("/meos/app.js?v=20261216-search");
+import("/meos/app.js?v=20261216-boot");

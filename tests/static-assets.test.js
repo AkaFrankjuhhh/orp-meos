@@ -180,9 +180,9 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(html, /id="meosRecordModal"/);
   assert.match(html, /id="meosProcessVerbalModal"/);
   assert.match(html, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
-  assert.match(html, /meos\.css\?v=20261216-workspace/);
-  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-search"/);
-  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-search"\)/);
+  assert.match(html, /meos\.css\?v=20261216-boot/);
+  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-boot"/);
+  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-boot"\)/);
   assert.match(script, /from "\.\/core\.js"/);
   assert.match(script, /from "\.\/api\.js"/);
   assert.match(script, /import \{ apiJson, setMeosCsrfToken \} from "\.\/api\.js"/);
@@ -277,8 +277,8 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(meosClientCode, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
   assert.match(meosClientCode, /\/api\/meos\/session/);
   assert.match(meosClientCode, /\/api\/meos\/logout/);
-  assert.match(html, /meos\.css\?v=20261216-workspace/);
-  assert.match(html, /meos\/app\.js\?v=20261216-search/);
+  assert.match(html, /meos\.css\?v=20261216-boot/);
+  assert.match(html, /meos\/app\.js\?v=20261216-boot/);
   assert.match(html, /id="generalNoteForm"/);
   assert.match(html, /id="generalNoteSave" type="submit"/);
   assert.match(meosClientCode, /\$\("#generalNoteForm"\)\?\.addEventListener\("submit", saveGeneralNote\)/);
@@ -769,7 +769,7 @@ test("MEOS overheid host serves API routes before static fallback", async () => 
     assert.equal(icon.status, 200);
     assert.match(icon.headers.get("content-type") || "", /image\/png/);
 
-    for (const asset of ["/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js", "/meos/pages/burgerregister.js", "/meos/pages/desk.js", "/meos/pages/drafts.js"]) {
+    for (const asset of ["/meos/boot.js", "/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js", "/meos/pages/burgerregister.js", "/meos/pages/desk.js", "/meos/pages/drafts.js"]) {
       const response = await fetch(`${overheidBaseUrl}${asset}`, {
         headers: { "x-forwarded-host": "meos.orpoverheid.nl" }
       });

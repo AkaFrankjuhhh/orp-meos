@@ -133,6 +133,22 @@ button {
   cursor: pointer;
 }
 
+.meos-app[hidden] { display: none !important; }
+
+.meos-boot {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  min-height: 100vh;
+  padding: 24px;
+  text-align: center;
+  background: var(--meos-page-bg);
+  color: var(--meos-text);
+}
+
+.meos-boot a { color: var(--meos-secondary-text); }
+
 .meos-app {
   min-height: 100vh;
   display: grid;

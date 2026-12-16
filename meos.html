@@ -4,11 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/png" href="/assets/meos-logo.png?v=20260818-site-logo" />
-  <link rel="stylesheet" href="/meos.css?v=20261216-workspace" />
+  <script src="/meos/boot.js?v=20261216-boot"></script>
+  <link rel="stylesheet" href="/meos.css?v=20261216-boot" />
   <title>ORP Overheid MEOS</title>
 </head>
 <body>
-  <div class="meos-app">
+  <div class="meos-boot" id="meosBoot" role="status">
+    <img src="/assets/meos-logo.png?v=20260818-site-logo" alt="ORP" width="92" />
+    <strong id="meosBootMessage">MEOS laden...</strong>
+    <a href="" id="meosRetry">Opnieuw laden</a>
+  </div>
+  <div class="meos-app" hidden>
     <aside class="meos-sidebar" aria-label="MEOS navigatie">
       <div class="meos-brand">
         <img src="/assets/meos-logo.png?v=20260818-site-logo" alt="" />
@@ -287,6 +293,6 @@
   <div id="meosRecordModal" class="meos-modal-backdrop" hidden></div>
   <div id="meosProcessVerbalModal" class="meos-modal-backdrop" hidden></div>
 
-  <script type="module" src="/meos/app.js?v=20261216-search"></script>
+  <script type="module" src="/meos/app.js?v=20261216-boot"></script>
 </body>
 </html>
