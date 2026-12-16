@@ -12,9 +12,9 @@ import {
   todayMeosDate
 } from "./core.js";
 import { renderDataHealthHtml } from "./pages/databron.js?v=20261216-workspace";
-import { setupDesk, refreshDesk, profileDesk, banners, printDocument } from "./pages/desk.js?v=20261216-workspace";
+import { setupDesk, refreshDesk, profileDesk, banners, printDocument } from "./pages/desk.js?v=20261216-search";
 import { enableDrafts, awaitAutosave, parties, partyFields, signature } from "./pages/drafts.js?v=20261216-workspace";
-import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/burgerregister.js?v=20261216-workspace";
+import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/burgerregister.js?v=20261216-search";
 
 (function () {
   const isLspdVariant = document.documentElement.dataset.meosVariant === "lspd";
@@ -26,6 +26,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
   let meosDataError = "";
   let meosDataSource = null;
   const usesCitizenSearch = () => !isLspdVariant && meosDataSource?.type === "orp";
+  const searchOnly = () => usesCitizenSearch() && meosDataSource.searchOnly === true;
   let profileRequest;
   let arrestWarrants = null;
   let meosDataHealth = null;
@@ -307,14 +308,17 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       stored = "";
     }
     if (stored === "dark" || stored === "light") return stored;
-    return "light";
+    return isLspdVariant ? "light" : "dark";
   }
 
   function applyTheme(theme) {
     const nextTheme = theme === "dark" ? "dark" : "light";
     document.documentElement.dataset.meosTheme = nextTheme;
     const toggle = $("#meosThemeToggle");
-    if (toggle) toggle.checked = nextTheme === "dark";
+    if (toggle) {
+      toggle.checked = nextTheme === "dark";
+      if (!isLspdVariant) toggle.closest("label").title = toggle.checked ? "Licht thema inschakelen" : "Donker thema inschakelen";
+    }
   }
 
   function setTheme(theme) {
@@ -1548,7 +1552,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     updatePageUrl(page, options);
     if (page === "proces-verbaal") loadProcessVerbals();
     if (page === "aangifte") renderAangifteView();
-    if (!options.loadingProfile && (page === "profile" || page === "vehicle")) loadRelatedProcessVerbals();
+    if (!options.loadingProfile && !searchOnly() && (page === "profile" || page === "vehicle")) loadRelatedProcessVerbals();
     if (page === "auditlog") loadAuditLog();
     if (page === "databron") loadDataHealth();
   }
@@ -1564,10 +1568,12 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
 
   function startPilot() {
     setupDesk({
+      searchOnly: searchOnly(),
       manager: canDeleteMeosEntries, open: openCitizen, page: () => activePage, draft: openDeskDraft,
       person: () => findPersonStrict(activePersonId), organization: () => currentMeosProfile.organizationKey,
       search: () => { setPage("personen"); renderPeople(); }
     });
+    if (searchOnly()) return;
     let refreshing = false;
     setInterval(async () => {
       if (document.hidden || refreshing || profileRequest || $("#deskDialog")?.open) return;
@@ -1585,9 +1591,9 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
         $("#profileTitle").textContent = "Persoon " + item.name;
         $("#profileBreadcrumb").textContent = "Personen / " + item.name;
         const values = [item.gender, item.bsn, item.birthDate, item.height, item.fingerprint, signalStatus(item)];
-        $("#profileView [data-identity] strong").forEach((el,i) => { el.textContent = values[i] || "—"; });
+        $$("#profileView [data-identity] strong").forEach((el,i) => { el.textContent = values[i] || "—"; });
         $("#profileView [data-signals]").innerHTML = banners(item);
-        const copy = $('#profileView [data-desk="copy"]')[1];
+        const copy = $$('#profileView [data-desk="copy"]')[1];
         if (copy) {
           copy.hidden = !item.fingerprint;
           copy.dataset.id = item.fingerprint || "";
@@ -1926,6 +1932,21 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       return;
     }
     activePersonId = person.id;
+    if (searchOnly()) {
+      const fields = [
+        ["Geslacht", person.gender], ["BSN", person.bsn], ["Geboortedatum", person.birthDate],
+        ["Lengte", person.height], ["Vingerafdruk", person.fingerprint]
+      ];
+      target.innerHTML = `<article class="meos-panel">
+        <div class="meos-card-title"><h2 id="profileTitle">Persoon ${escapeHtml(person.name)}</h2><span class="meos-chip">ORP-burgerregister</span></div>
+        <div class="meos-info-grid">${fields.map(([label, value]) => `
+          <div class="meos-info-field"><span>${label}</span><strong>${escapeHtml(value || "—")}</strong></div>`).join("")}</div>
+        <p class="desk-muted">Alleen basisgegevens. Signaleringen en dossiers zijn hier niet zichtbaar.</p>
+      </article>`;
+      $("#profileBreadcrumb").textContent = "Personen / " + person.name;
+      setPage("profile", { nav: "personen", person, updateUrl: options.updateUrl });
+      return;
+    }
     const personVehicles = person.vehicles || [];
     const selectedVehicle = personVehicles.find((vehicle) => vehicle.plate === activeVehiclePlate) || personVehicles[0];
     activeVehiclePlate = selectedVehicle?.plate || "";
@@ -2503,8 +2524,8 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     return `
       ${parentLine}
       <label class="wide meos-pv-person-search">
-        <span>Betrokkene zoeken</span>
-        <input name="subjectName" data-pv-person-search type="search" value="${escapeHtml(draft.subjectName)}" maxlength="160" placeholder="Naam, ORP-BSN-... of ORP-V-..." autocomplete="off" ${readonly ? "disabled" : ""} />
+        <span>${searchOnly() ? "Naam betrokkene" : "Betrokkene zoeken"}</span>
+        <input name="subjectName" data-pv-person-search type="search" value="${escapeHtml(draft.subjectName)}" maxlength="160" placeholder="${searchOnly() ? "Naam" : "Naam, ORP-BSN-... of ORP-V-..."}" autocomplete="off" ${readonly ? "disabled" : ""} />
         <input name="relatedPersonId" type="hidden" value="${escapeHtml(related.personId || "")}" />
         ${renderProcessVerbalPersonSuggestions(draft.subjectName, related.personId || "", readonly)}
       </label>
@@ -2516,7 +2537,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     const draft = processVerbalDraftFromRow(row);
     const config = processVerbalConfig(draft.type);
     const final = draft.status === "definitief";
-    const readonly = final || Boolean(usesCitizenSearch() && row && row.createdByKey !== "discord:" + currentMeosProfile?.discordId);
+    const readonly = final || Boolean(usesCitizenSearch() && !searchOnly() && row && row.createdByKey !== "discord:" + currentMeosProfile?.discordId);
     const preview = isLspdVariant ? composeProcessVerbalDocument(draft) : draft.document || composeProcessVerbalDocument(draft);
     return `
       <form class="meos-pv-form" data-process-verbal-form data-process-verbal-id="${escapeHtml(draft.id)}">
@@ -2555,7 +2576,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
             <span>Samenvatting</span>
             <textarea name="summary" rows="3" maxlength="1000" placeholder="Korte zakelijke samenvatting van dit PV." ${readonly ? "disabled" : ""}>${escapeHtml(draft.summary)}</textarea>
           </label>
-          ${usesCitizenSearch() ? partyFields(draft, readonly) : ""}
+          ${usesCitizenSearch() && !searchOnly() ? partyFields(draft, readonly) : ""}
           ${config.fields.map((field) => renderProcessVerbalFieldInput(draft, field, readonly)).join("")}
         </div>
         <p class="meos-form-error" data-form-error ${processVerbalState.formError ? "" : "hidden"}>${escapeHtml(processVerbalState.formError)}</p>
@@ -2888,7 +2909,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
         }
       }
       const field = { subjectBsn: "bsn", subjectFingerprint: "fingerprint" }[input.name] || "all";
-      if (target) {
+      if (target && !searchOnly()) {
         const container = input.closest("label");
         container.classList.add("meos-pv-person-search");
         container.append(target);
@@ -3486,7 +3507,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     }
     try {
       await loadMeosData();
-      if (usesCitizenSearch()) enableDrafts(processVerbalDraftFromForm, (row, form) => {
+      if (usesCitizenSearch() && !searchOnly()) enableDrafts(processVerbalDraftFromForm, (row, form) => {
         if (form.isConnected && !form.closest("#meosProcessVerbalModal") && form.closest(".meos-page.active")) {
           processVerbalState.editingId = row.id;
           processVerbalState.rows = [row, ...processVerbalState.rows.filter(r => r.id !== row.id)];

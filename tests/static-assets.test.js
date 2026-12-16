@@ -170,15 +170,19 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(html, /data-page="vehicle"/);
   assert.match(html, /id="vehicleDetailView"/);
   assert.match(html, /data-vehicle-back/);
-  assert.match(html, /id="meosThemeToggle"/);
+  assert.match(html, /<html lang="nl" data-meos-theme="dark">/);
+  assert.match(html, /id="meosThemeToggle"[^>]+role="switch"[^>]+checked/);
+  assert.match(script, /return isLspdVariant \? "light" : "dark"/);
+  assert.match(script, /localStorage\.setItem\(themeStorageKey, nextTheme\)/);
+  assert.match(script, /"Licht thema inschakelen" : "Donker thema inschakelen"/);
   assert.match(html, /id="meosProfileAvatar"/);
   assert.match(html, /id="meosProfileLogout"/);
   assert.match(html, /id="meosRecordModal"/);
   assert.match(html, /id="meosProcessVerbalModal"/);
   assert.match(html, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
   assert.match(html, /meos\.css\?v=20261216-workspace/);
-  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-workspace"/);
-  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-workspace"\)/);
+  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-search"/);
+  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-search"\)/);
   assert.match(script, /from "\.\/core\.js"/);
   assert.match(script, /from "\.\/api\.js"/);
   assert.match(script, /import \{ apiJson, setMeosCsrfToken \} from "\.\/api\.js"/);
@@ -274,7 +278,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(meosClientCode, /\/api\/meos\/session/);
   assert.match(meosClientCode, /\/api\/meos\/logout/);
   assert.match(html, /meos\.css\?v=20261216-workspace/);
-  assert.match(html, /meos\/app\.js\?v=20261216-workspace/);
+  assert.match(html, /meos\/app\.js\?v=20261216-search/);
   assert.match(html, /id="generalNoteForm"/);
   assert.match(html, /id="generalNoteSave" type="submit"/);
   assert.match(meosClientCode, /\$\("#generalNoteForm"\)\?\.addEventListener\("submit", saveGeneralNote\)/);
@@ -832,6 +836,7 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
       MEOS_APP_BASE_URL: "https://meos.orpoverheid.nl",
       MEOS_DISCORD_REDIRECT_URI: publicCallback,
       LSPD_MDT_PUBLIC_DEMO: "true",
+      MEOS_ORP_SEARCH_ALL: "true",
       MEOS_ORP_DISCORD_IDS: "100000000000000001",
       ORP_API_KEY: "test-pilot-only",
       DISCORD_CLIENT_ID: "test-client-id",

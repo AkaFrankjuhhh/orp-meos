@@ -20,9 +20,14 @@ export function configureCitizenSearch(source) {
     : "Het ORP-burgerregister is nog niet ingesteld.";
 
   $("#vehicleSearch").closest(".meos-search-row").remove();
-  $("#vehicleTitle + p").textContent = "Kentekens en eigenaren zijn niet beschikbaar in deze pilot.";
+  $("#vehicleTitle + p").textContent = "Het burgerregister levert geen kentekens of eigenaren.";
   $("#vehicleCount").textContent = "Geen bron";
   $("#vehicleResults").innerHTML = '<div class="meos-empty">De ORP-burgerkoppeling levert geen voertuigen. Bezit is onbekend.</div>';
+  if (source.searchOnly) {
+    $("#warrantCount").textContent = "Geen bron";
+    $("#warrantOverview").innerHTML = '<div class="meos-empty">Arrestatiebevelen zijn niet beschikbaar via het burgerregister.</div>';
+    return;
+  }
   $("#warrantCount").textContent = "Laden…";
   $("#warrantOverview").innerHTML = '<div class="meos-empty">Arrestatiebevelen uit MEOS laden…</div>';
 }
@@ -88,8 +93,8 @@ export function searchCitizens({ input, target, field = "all", count, pv = false
       const { people } = await apiJson("/api/meos/people?" + params, { signal: job.controller.signal, cache: "no-store" });
       if (!current()) return;
       if (count) count.textContent = people.length + (people.length === 1 ? " resultaat" : " resultaten");
-      if (!people.length) return message("Geen personen gevonden.");
-      target.replaceChildren(...people.map(person => resultButton(person, pv)));
+      if (!people.length) message("Geen personen gevonden.");
+      else target.replaceChildren(...people.map(person => resultButton(person, pv)));
       if (!pv) target.dispatchEvent(new Event("meos-search", { bubbles: true }));
     } catch (error) {
       if (current()) message(error.message || "Het burgerregister is tijdelijk niet bereikbaar.");

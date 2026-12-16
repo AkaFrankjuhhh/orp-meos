@@ -6,7 +6,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { createCitizenLookup } = require("../modules/meos-orp-citizens");
-const { usesOrpPilot, OrpMeosStore } = require("../modules/meos-store-orp");
+const { orpAccess, createOrpStores, OrpMeosStore } = require("../modules/meos-store-orp");
 
 const bsn = "ORP-BSN-00001111";
 const fingerprint = "ORP-V-00002222";
@@ -14,16 +14,72 @@ const citizen = { firstname: "Test", lastname: "Voorbeeld", date_of_birth: "1998
 const example = { apiKey: "test-only" };
 const ok = (...rows) => Response.json({ data: rows });
 
-test("ORP requires an explicit user ID, linked portal profile and read access on the private host", () => {
-  const discordId = "100000000000000001";
-  const host = "meos.orpoverheid.nl";
-  const profile = { discordId, portalPersonId: "p1", permissions: { canViewEntries: true } };
+const host = "meos.orpoverheid.nl";
+const discordId = "100000000000000001";
+const profile = { discordId, portalPersonId: "p1", permissions: { canViewEntries: true } };
+const exampleEnv = { ORP_API_KEY: example.apiKey, MEOS_ORP_SEARCH_ALL: "true", MEOS_ORP_DISCORD_IDS: "100000000000000002" };
+
+test("Only linked MEOS readers can search and only exact listed IDs get pilot files", () => {
   const session = { profile };
-  assert.ok(usesOrpPilot(host, session, "100000000000000002, " + discordId));
-  for (const ids of ["", "*", "9" + discordId, "100000000000000002"]) assert.equal(usesOrpPilot(host, session, ids), false);
-  for (const denied of [null, { publicDemo: true, profile }, { profile: { ...profile, portalPersonId: "" } },
-    { profile: { ...profile, permissions: {} } }]) assert.equal(usesOrpPilot(host, denied, discordId), false);
-  assert.equal(usesOrpPilot("meos2.orpoverheid.nl", session, discordId), false);
+  const listed = { ...exampleEnv, MEOS_ORP_DISCORD_IDS: "100000000000000002, " + discordId };
+  assert.equal(orpAccess(host, session, listed), "pilot");
+  assert.equal(orpAccess(host, session, { ...listed, MEOS_ORP_SEARCH_ALL: "false" }), "pilot");
+  for (const ids of ["", "*", "9" + discordId, "100000000000000002"]) {
+    assert.equal(orpAccess(host, session, { MEOS_ORP_DISCORD_IDS: ids }), "none");
+    assert.equal(orpAccess(host, session, { ...exampleEnv, MEOS_ORP_DISCORD_IDS: ids }), "search");
+  }
+  for (const flag of ["false", "*", "1", "yes", "TRUE"]) {
+    assert.equal(orpAccess(host, session, { ...exampleEnv, MEOS_ORP_SEARCH_ALL: flag }), "none");
+  }
+  for (const env of [exampleEnv, listed]) {
+    for (const denied of [null, { publicDemo: true, profile }, { profile: { ...profile, portalPersonId: " " } },
+      { profile: { ...profile, discordId: "invalid" } }, { profile: { ...profile, permissions: {} } }]) {
+      assert.equal(orpAccess(host, denied, env), "none");
+    }
+    for (const domain of ["meos2.orpoverheid.nl","meos.orppolitie.nl","meos.orpdefensie.nl","localhost"]) {
+      assert.equal(orpAccess(domain, session, env), "none");
+    }
+  }
+});
+
+test("Directory searches share requests, never session history or pilot dossiers", async () => {
+  let calls = 0;
+  const select = createOrpStores({ env: exampleEnv, fetchImpl: async () => {
+    calls++;
+    return ok({ ...citizen, records: ["private"], signals: ["private"], notes: ["private"] });
+  } });
+  const a = { profile: { ...profile, organizationKey: "politie" } };
+  const b = { profile: { ...profile, discordId: "100000000000000003", organizationKey: "defensie",
+    permissions: { canViewEntries: true, canDeleteEntries: true, canViewAudit: true } } };
+  const desk = session => select(host, session, "desk.read").dashboard();
+  const search = session => select(host, session, "people.list").listPeople({ query: "Test", field: "name" });
+  const [first, second] = await Promise.all([search(a), search(b)]);
+  assert.equal(calls, 1);
+  first[0].name = "Gewijzigd";
+  assert.equal(second[0].name, "Test Voorbeeld");
+  assert.equal((await select(host, a, "search").search({ query: fingerprint })).people[0].id, bsn);
+  const detail = select(host, a, "people.detail");
+  const person = await detail.getPerson(bsn);
+  assert.equal(person.id, bsn);
+  assert.equal(await detail.getPerson("Test Voorbeeld"), null);
+  assert.doesNotMatch(JSON.stringify([first, second, person]), /private|test-only|records|signals|history|notes/);
+  assert.deepEqual((await desk(a)).opened, [{ id: bsn, name: "Test Voorbeeld" }]);
+  assert.deepEqual(await desk(b), { opened: [], searches: [{ q: "Test", field: "name" }] });
+  assert.deepEqual(await desk({ profile: a.profile }), { opened: [], searches: [] });
+  assert.equal((await desk(a)).searches[0].q, fingerprint);
+  assert.equal(detail.updateDesk, undefined);
+  assert.equal(detail.addPersonRecord, undefined);
+  for (const action of ["desk.update","notes.add","records.delete","processVerbals.list","processVerbals.add","generalNote.save"]) {
+    assert.equal(select(host, b, action), null);
+  }
+  const snapshot = await select(host, b, "data.snapshot").snapshot();
+  assert.equal(snapshot.dataSource.searchOnly, true);
+  assert.deepEqual(snapshot.people, []);
+  a.searchTimes = Array(35).fill(Date.now());
+  await assert.rejects(search(a), { status: 429 });
+  assert.equal((await search(b))[0].id, bsn);
+  b.profile.permissions.canViewEntries = false;
+  assert.equal(select(host, b, "people.list"), null);
 });
 
 test("ORP issues only targeted server-side requests, with no extras in the MEOS response", async () => {

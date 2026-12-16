@@ -7,11 +7,13 @@ const { OrpMeosStore } = require("../modules/meos-store-orp");
 async function check() {
   loadEnv();
   const ids = String(process.env.MEOS_ORP_DISCORD_IDS || "").split(/[,\s]+/).filter(Boolean);
-  if (!ids.length || ids.some(id => !/^\d{17,20}$/.test(id))) {
+  const searchAll = process.env.MEOS_ORP_SEARCH_ALL === "true";
+  if ((!searchAll && !ids.length) || ids.some(id => !/^\d{17,20}$/.test(id))) {
     console.error("Controleer MEOS_ORP_DISCORD_IDS. Vul een of meer Discord-gebruikers-ID’s in.");
     process.exitCode = 1;
     return;
   }
+  console.log(searchAll ? "Zoeken voor alle gekoppelde MEOS-leden." : "Zoeken voor de pilotlijst.");
   const health = await new OrpMeosStore().sourceHealth();
   console.log(health.message);
   if (!health.ok) process.exitCode = 1;

@@ -1,20 +1,27 @@
 # ORP-burgerregister in MEOS
 
-De pilot werkt alleen op [het afgeschermde MEOS](https://meos.orpoverheid.nl). De bestaande Discord-rollen, actieve koppeling met het personeelsportaal en MEOS-rechten blijven vereist. De openbare LSPD-demo en de algemene demo starten met lege registers. De demo laadt ook geen eerder opgeslagen voorbeeldpersonen. Gebruikers buiten de pilot behouden de databron uit `MEOS_DATA_SOURCE`.
+Alleen [MEOS](https://meos.orpoverheid.nl) gebruikt deze koppeling. Discord, een geldige MEOS-rol, een actief gekoppeld personeelsprofiel en leesrechten blijven verplicht. De openbare LSPD-demo heeft geen toegang.
+
+| Instelling | Toegang |
+| --- | --- |
+| `MEOS_ORP_SEARCH_ALL=true` | Alle bevoegde MEOS-leden kunnen zoeken en het basisprofiel openen. |
+| `MEOS_ORP_SEARCH_ALL=false` of ontbrekend | Alleen de pilotlijst gebruikt het burgerregister. Andere accounts behouden `MEOS_DATA_SOURCE`. |
+| `MEOS_ORP_DISCORD_IDS` | Deze persoonlijke Discord-ID’s behouden ook de pilotwerkplek met dossiers binnen hun bestaande rechten. Een lege lijst geeft niemand pilotdossiers. |
+
+Zoektoegang geeft geen toegang tot pilotregistraties, signaleringen, mededelingen of PV’s. Het gewone MEOS houdt zijn eigen notities en PV’s. De knoppen onder Snel zoeken en de lijst Recent geopend staan per inlogsessie in het geheugen. Tabbladen met dezelfde sessie delen die lijsten. Het algemene auditlog bewaart de actie en uitvoerder zonder de zoekterm of het BSN. Het aparte pilotlog registreert geopende pilotprofielen voor bevoegde beheerders.
 
 ## Inschakelen op de MEOS-server
 
-1. Vraag een aparte sleutel met alleen het recht `citizen.basic`. Zet de sleutel uitsluitend in de lokale `.env` van de MEOS-service.
-2. Voeg de twee regels hieronder toe. Vervang de voorbeelden, zonder aanhalingstekens of het woord Bearer. Voor meerdere gebruikers scheid je de persoonlijke Discord-ID’s met komma’s. Laat `MEOS_DATA_SOURCE` en de overige instellingen staan.
+1. Gebruik een serversleutel met het recht `citizen.basic`. Laat een bestaande `ORP_API_KEY` en pilotlijst staan.
+2. Zet in `/opt/orp/meos/.env` de volgende regel om zoeken voor alle bevoegde leden toe te staan.
 
 ```dotenv
-MEOS_ORP_DISCORD_IDS=JE_DISCORD_GEBRUIKERS_ID
-ORP_API_KEY=JE_NIEUWE_MEOS_SLEUTEL
+MEOS_ORP_SEARCH_ALL=true
 ```
 
-3. Voer in `/opt/orp/meos` de opdracht `node scripts/meos-check-orp.js` uit. Deze stuurt een fictieve zoekterm en toont geen burgergegevens. Controleer bij een fout de sleutel, de scope en de verbinding met het portaal.
-4. Herstart `orp-meos.service` na een geslaagde controle. Meld je opnieuw aan met het gekoppelde account. Het dashboard toont de ORP-pilot. Test zoeken en het openen van een eigen testpersonage. Controleer bij een tweede account buiten de lijst dat de oorspronkelijke bron zichtbaar blijft.
-5. Uitschakelen kan door `MEOS_ORP_DISCORD_IDS` leeg te maken, de sleutel te verwijderen en de service te herstarten. Bestaande pilotregistraties blijven apart bewaard.
+3. Voer in `/opt/orp/meos` de opdracht `node scripts/meos-check-orp.js` uit. Deze stuurt een fictieve zoekterm en toont geen burgergegevens. Controleer bij een fout de sleutel en de verbinding met het portaal.
+4. Herstart `orp-meos.service`. Test met een account buiten de pilotlijst dat zoeken en het basisprofiel werken en dat er geen pilotdossiers verschijnen. Test afzonderlijk met een pilotaccount.
+5. Zet `MEOS_ORP_SEARCH_ALL=false` en herstart de service om terug te gaan naar de pilotlijst. Wis voor volledige uitschakeling ook `MEOS_ORP_DISCORD_IDS` en de MEOS-sleutel. Bestaande pilotregistraties blijven apart bewaard.
 
 ## Wat de koppeling doet
 
@@ -27,7 +34,7 @@ ORP_API_KEY=JE_NIEUWE_MEOS_SLEUTEL
 
 ## Werkoverzicht en bevoegdheden
 
-- Zoekopdrachten en geopende profielen blijven per sessie in het geheugen, maximaal tien per lijst. Een typefout kan een tweede zoekopdracht met de eerste drie letters geven. MEOS markeert mogelijke overeenkomsten en koppelt nooit automatisch op naam. De open profielpagina controleert de identiteit elke minuut zolang de pagina zichtbaar is.
+- Zoekopdrachten en geopende profielen blijven per sessie in het geheugen, maximaal tien per lijst. Een typefout kan een tweede zoekopdracht met de eerste drie letters geven. MEOS markeert mogelijke overeenkomsten en koppelt nooit automatisch op naam. Een geopend pilotprofiel controleert de identiteit elke minuut zolang de pagina zichtbaar is.
 - Via **Presentatiemodus** open je een leeg formulier met vijf onderdelen. Het verstuurt geen invoer. Sluit het venster om de invoer te wissen. Het gewone dashboard kan echte persoonsgegevens tonen. Open het presentatievenster voordat je je scherm deelt.
 - Elke schrijfgerechtigde pilotgebruiker kan een signalering met een reden en eventueel een eindtijd plaatsen. De vijf categorieën zijn lokaal. Het overzicht arrestatiebevelen telt uitsluitend actieve bevelen.
 - De bestaande beheerrollen (kader, korpsleiding en OVJ) kunnen mededelingen beheren, signaleringen intrekken, verwijderde registraties terugzetten en historie inzien. Het pilotlog bevat maximaal 5000 gebeurtenissen. De laatste 100 staan op de auditpagina. Alleen gebruikers met het afzonderlijke databronrecht zien de technische diagnose en kunnen de verbinding testen.

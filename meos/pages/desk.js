@@ -16,6 +16,9 @@ const report = message => {
 
 function renderDesk(data) {
   current = data;
+  $("#deskOpened").innerHTML = data.opened.map(row => entry(row.name, row.id, `data-open-profile="${esc(row.id)}"`)).join("") || empty("Geopende profielen verschijnen hier tijdens je dienst.");
+  $("#deskSearches").innerHTML = data.searches.map((row,i) => action("search", row.q, String(i))).join("") || empty("Je laatste tien zoekopdrachten verschijnen hier.");
+  if (api.searchOnly) return;
   for (const result of document.querySelectorAll(".meos-person-row[data-open-profile]")) {
     const labels = data.signals.filter(row => row.personId === result.dataset.openProfile).map(row => row.type);
     result.classList.toggle("wanted", Boolean(labels.length));
@@ -30,8 +33,6 @@ function renderDesk(data) {
   $("#deskStatusText").textContent = data.status;
   $("#warrantCount").textContent = warrants.length + " actief";
   $("#warrantOverview").innerHTML = warrants.map(row => entry(row.name, row.message + " · " + stamp(row.at), `data-open-profile="${esc(row.personId)}"`)).join("") || empty("Geen actieve arrestatiebevelen in MEOS.");
-  $("#deskOpened").innerHTML = data.opened.map(row => entry(row.name, row.id, `data-open-profile="${esc(row.id)}"`)).join("") || empty("Geopende profielen verschijnen hier tijdens je dienst.");
-  $("#deskSearches").innerHTML = data.searches.map((row,i) => action("search", row.q, String(i))).join("") || empty("Je laatste tien zoekopdrachten verschijnen hier.");
   $("#deskDrafts").innerHTML = data.drafts.map(row => entry(row.title, stamp(row.updatedAt), `data-desk="draft" data-id="${esc(row.id)}"`)).join("") || empty("Je hebt geen openstaande concepten.");
   $("#deskAlerts").innerHTML = data.signals.map(row => entry(row.name, row.type, `data-open-profile="${esc(row.personId)}"`)).join("") || empty("Geen actieve signaleringen.");
   $("#deskMessages").innerHTML = data.announcements.map(row => `<div class="desk-post"><p>${esc(row.message)}</p><small>${esc(row.actor)} · ${stamp(row.at)}</small>
@@ -173,21 +174,26 @@ export function setupDesk(callbacks) {
   const panel = (name, id, control = "") => `<article class="meos-panel"><div class="meos-card-title"><h2>${name}</h2>${control}</div><div id="${id}" class="desk-list"></div></article>`;
   const metric = (label,id,section) => `<button type="button" class="desk-metric" data-section-shortcut="${section}"><span>${label}</span><strong id="${id}">—</strong></button>`;
   const grid = $(".meos-dashboard-grid");
-  grid.insertAdjacentHTML("beforebegin", `<div class="desk-heading"><div><small>ORP · MEOS PILOT</small><div data-title></div></div>
+  grid.insertAdjacentHTML("beforebegin", `<div class="desk-heading"><div><small>${api.searchOnly ? "ORP · BURGERREGISTER" : "ORP · MEOS PILOT"}</small><div data-title></div></div>
     <div class="desk-actions">${action("preview","Presentatiemodus")}${action("reload","Vernieuwen")}</div></div>
-    <div class="desk-metrics">
+    ${api.searchOnly ? "" : `<div class="desk-metrics">
       ${metric("Arrestatiebevelen","dashboardWarrantCount","arrestatiebevelen")}
       <a href="#deskAlerts" class="desk-metric"><span>Signaleringen</span><strong id="deskSignals">—</strong></a>
       ${metric("Mijn concepten","deskDraftCount","proces-verbaal")}
       <div class="desk-metric"><span>ORP-burgerregister</span><strong id="deskStatusText">—</strong></div>
-    </div>`);
+    </div>`}`);
   $("[data-title]").append($("#dashboardTitle"));
   grid.prepend($(".meos-search-panel"));
   $(".desk-heading .desk-actions").insertAdjacentHTML("afterbegin", '<button type="button" class="meos-primary" data-section-shortcut="aangifte">Aangifte</button>');
   $(".meos-search-panel").insertAdjacentHTML("beforeend", '<div id="deskSearches" class="desk-actions"></div>');
-  grid.insertAdjacentHTML("beforeend", panel("Recent geopend","deskOpened") + panel("Mijn concepten","deskDrafts") +
-    panel("Signaleringen","deskAlerts") + panel("Mededelingen","deskMessages",api.manager() ? action("publish","Publiceren") : ""));
-  $('[data-page="auditlog"]').insertAdjacentHTML("beforeend", '<div id="deskLog"></div>');
+  grid.insertAdjacentHTML("beforeend", panel("Recent geopend","deskOpened"));
+  if (api.searchOnly) {
+    $(".meos-search-panel").insertAdjacentHTML("beforeend", '<small class="desk-muted">Zoekopdrachten en recent geopende profielen horen bij jouw huidige sessie.</small>');
+  } else {
+    grid.insertAdjacentHTML("beforeend", panel("Mijn concepten","deskDrafts") +
+      panel("Signaleringen","deskAlerts") + panel("Mededelingen","deskMessages",api.manager() ? action("publish","Publiceren") : ""));
+    $('[data-page="auditlog"]').insertAdjacentHTML("beforeend", '<div id="deskLog"></div>');
+  }
   document.body.insertAdjacentHTML("beforeend", '<dialog id="deskDialog"></dialog><div role="status" id="deskStatus" hidden></div>');
   $("#deskDialog").addEventListener("close", () => {
     if (!$("#deskDialog").open) {

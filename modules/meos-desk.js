@@ -39,6 +39,27 @@ function partitionRecords(records, now = Date.now()) {
   return { active, archived };
 }
 
+async function trackSearch(session, query, field, onLimit) {
+  if (!session) return;
+  const now = Date.now();
+  session.searchTimes = (session.searchTimes || []).filter(time => time > now - 60000);
+  if (session.searchTimes.length >= 35) {
+    if (!session.warnedAt || now - session.warnedAt > 60000) {
+      session.warnedAt = now;
+      await onLimit?.();
+    }
+    fail(429, "Veel zoekopdrachten achter elkaar. Wacht even.");
+  }
+  session.searchTimes.push(now);
+  const q = String(query || "").trim().slice(0, 120);
+  if (q.length >= 3) session.searches = [{ q, field }, ...(session.searches || []).filter(row =>
+    row.field !== field || !q.toLowerCase().startsWith(row.q.toLowerCase()))].slice(0, 10);
+}
+
+function rememberOpened(session, person) {
+  session.opened = [{ id: person.id, name: person.name }, ...(session.opened || []).filter(r => r.id !== person.id)].slice(0, 10);
+}
+
 class PilotDesk extends FiveMMeosStore {
   constructor(options, env) {
     super(options);
@@ -94,20 +115,8 @@ class PilotDesk extends FiveMMeosStore {
 
   async trackSearch(query, field) {
     const session = this.context?.session;
-    if (!session) return;
-    const now = Date.now();
-    session.searchTimes = (session.searchTimes || []).filter(time => time > now - 60000);
-    if (session.searchTimes.length >= 35) {
-      if (!session.warnedAt || now - session.warnedAt > 60000) {
-        session.warnedAt = now;
-        await this.mutateCaseData(data => event(data.desk, "Zoeklimiet bereikt", session.profile.name, ""));
-      }
-      fail(429, "Veel zoekopdrachten achter elkaar. Wacht even.");
-    }
-    session.searchTimes.push(now);
-    const q = String(query || "").trim().slice(0, 120);
-    if (q.length >= 3) session.searches = [{ q, field }, ...(session.searches || []).filter(row =>
-      row.field !== field || !q.toLowerCase().startsWith(row.q.toLowerCase()))].slice(0, 10);
+    return trackSearch(session, query, field, () =>
+      this.mutateCaseData(data => event(data.desk, "Zoeklimiet bereikt", session.profile.name, "")));
   }
 
   async decorate(person) {
@@ -115,7 +124,7 @@ class PilotDesk extends FiveMMeosStore {
     const recentlySeen = ctx?.session.opened?.[0]?.id === person.id;
     if (ctx?.action === "people.detail" && !(ctx.background && recentlySeen)) {
       await this.mutateCaseData(data => event(data.desk, "Profiel geopend", ctx.profile.name, person.id));
-      ctx.session.opened = [{ id: person.id, name: person.name }, ...(ctx.session.opened || []).filter(r => r.id !== person.id)].slice(0, 10);
+      rememberOpened(ctx.session, person);
     }
     const data = await this.readCaseData();
     this.mergeCaseData([person], data);
@@ -195,4 +204,4 @@ class PilotDesk extends FiveMMeosStore {
   }
 }
 
-module.exports = { PilotDesk, partitionRecords, expiry };
+module.exports = { PilotDesk, partitionRecords, expiry, trackSearch, rememberOpened };

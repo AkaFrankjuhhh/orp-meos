@@ -7,7 +7,7 @@ const { createHttpResponder, createJsonBodyReader, serveWhitelistedStatic, shoul
 const { portalIdentityForDiscordId, hasPortalIdentityDatabase, portalPersonDisplayName } = require("./modules/side-tasks-portal-identity");
 const { createMeosApiRoutes } = require("./modules/meos-api-routes");
 const { createMeosStore, getMeosStore, meosStoreConfigFromEnv } = require("./modules/meos-store");
-const { OrpMeosStore, usesOrpPilot } = require("./modules/meos-store-orp");
+const { createOrpStores, orpAccess } = require("./modules/meos-store-orp");
 const { calculateWetboekPenalty } = require("./modules/meos-penalty-engine");
 const { createMeosAuditStore } = require("./modules/meos-audit-store");
 
@@ -290,16 +290,16 @@ function requireMeosCsrf(req, session) {
 
 async function appendMeosAudit(req, session, action, details = {}) {
   if (session?.publicDemo) return null;
-  const pilot = usesOrpPilot(forwardedHost(req), session);
-  if (pilot) {
-    // Keep an audit trail without making citizen details searchable by non-pilot staff.
+  const register = orpAccess(forwardedHost(req), session) !== "none";
+  if (register) {
+    // Keep the action and actor, never the register query, person ID or name.
     details = { source: "orp", status: details.status, field: details.field };
   }
   const entry = {
     at: new Date().toISOString(),
     action,
     method: req.method,
-    path: pilot ? req.url.split("?")[0].replace(/\/people\/[^/]+/, "/people/:id") : req.url,
+    path: register ? req.url.split("?")[0].replace(/\/people\/[^/]+/, "/people/:id") : req.url,
     host: forwardedHost(req),
     ip: meosClientIp(req),
     userAgent: String(req.headers["user-agent"] || "").slice(0, 240),
@@ -348,17 +348,10 @@ function isLspdPublicDemoRequest(req) {
   return isLspdMdtHost(req) && lspdPublicDemoEnabled();
 }
 
-let orpPilotStore;
-function meosStoreForRequest(req, session) {
+const selectOrpStore = createOrpStores();
+function meosStoreForRequest(req, session, action) {
   if (isLspdPublicDemoRequest(req)) return lspdDemoStore;
-  if (usesOrpPilot(forwardedHost(req), session)) {
-    if (!orpPilotStore) {
-      orpPilotStore = new OrpMeosStore();
-      orpPilotStore.startBackups();
-    }
-    return orpPilotStore;
-  }
-  return getMeosStore();
+  return selectOrpStore(forwardedHost(req), session, action) || getMeosStore();
 }
 
 function isMeosHost(req) {
@@ -1157,7 +1150,7 @@ async function sendMeosStoreResponse(req, res, action, details, handler, options
   try {
     await refreshMeosSessionAuthorization(session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
-    const store = meosStoreForRequest(req, session);
+    const store = meosStoreForRequest(req, session, action);
     const scoped = store.scoped?.(session, action, details, null, req.headers["x-meos-background"]) || store;
     const payload = await handler(scoped, session);
     await appendMeosAudit(req, session, action, details);
@@ -1199,7 +1192,7 @@ async function sendMeosMutationResponse(req, res, action, details, handler, opti
     requireMeosCsrf(req, session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
     const body = options.readBody === false ? {} : await readMeosBody(req);
-    const store = meosStoreForRequest(req, session);
+    const store = meosStoreForRequest(req, session, action);
     const scoped = store.scoped?.(session, action, details, body) || store;
     const payload = await handler(scoped, session, body);
     await appendMeosAudit(req, session, action, {
@@ -1309,9 +1302,8 @@ const { handleMeosApiRoute } = createMeosApiRoutes({
   sendHtml,
   writeHeadSecure,
   getMeosStore,
-  meosSourceForSession: (req, session) => usesOrpPilot(forwardedHost(req), session)
-    ? meosStoreForRequest(req, session).source
-    : meosStoreConfigFromEnv(),
+  meosSourceForSession: (req, session) =>
+    selectOrpStore(forwardedHost(req), session, "data.snapshot")?.source || meosStoreConfigFromEnv(),
   sendMeosStoreResponse,
   sendMeosWetboekResponse,
   sendMeosMutationResponse,
