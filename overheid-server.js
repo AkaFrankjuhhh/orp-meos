@@ -87,9 +87,9 @@ const lspdDemoSession = {
   authorizationCheckedAt: Date.now(),
   expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
   profile: {
-    name: "Jordan Hayes",
-    rank: "Sergeant II",
-    serviceNumber: "3-L-21",
+    name: "Public preview",
+    rank: "",
+    serviceNumber: "",
     avatarUrl: "/assets/lspd-logo.png?v=20261005",
     organizationKey: "lspd",
     matchedOrganizations: ["lspd"],
@@ -178,7 +178,8 @@ function timingSafeTextEqual(left, right) {
 function cleanupMeosSessions() {
   const now = Date.now();
   for (const [sessionId, session] of meosSessions) {
-    if (!session?.expiresAt || session.expiresAt <= now) meosSessions.delete(sessionId);
+    if (!session?.expiresAt || session.expiresAt <= now ||
+        now - (session.lastActivity || Date.parse(session.createdAt)) >= 30 * 60 * 1000) meosSessions.delete(sessionId);
   }
 }
 
@@ -207,6 +208,7 @@ function getMeosSession(req) {
     meosSessions.delete(sessionId);
     return null;
   }
+  if (!req.headers?.["x-meos-background"]) session.lastActivity = Date.now();
   return session;
 }
 
@@ -350,7 +352,10 @@ let orpPilotStore;
 function meosStoreForRequest(req, session) {
   if (isLspdPublicDemoRequest(req)) return lspdDemoStore;
   if (usesOrpPilot(forwardedHost(req), session)) {
-    orpPilotStore ||= new OrpMeosStore();
+    if (!orpPilotStore) {
+      orpPilotStore = new OrpMeosStore();
+      orpPilotStore.startBackups();
+    }
     return orpPilotStore;
   }
   return getMeosStore();
@@ -633,9 +638,9 @@ function serviceNumberFromNickname(nickname) {
 
 function meosFallbackProfile(user = null) {
   return {
-    name: user?.global_name || user?.username || "Frank Bright",
-    rank: "Brigadegeneraal",
-    serviceNumber: "70-04",
+    name: user?.global_name || user?.username || "MEOS",
+    rank: "",
+    serviceNumber: "",
     avatarUrl: discordAvatarUrl(user || {}),
     discordId: normalizeDiscordId(user?.id || ""),
     discordUsername: user?.username || "",
@@ -1152,7 +1157,9 @@ async function sendMeosStoreResponse(req, res, action, details, handler, options
   try {
     await refreshMeosSessionAuthorization(session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
-    const payload = await handler(meosStoreForRequest(req, session), session);
+    const store = meosStoreForRequest(req, session);
+    const scoped = store.scoped?.(session, action, details, null, req.headers["x-meos-background"]) || store;
+    const payload = await handler(scoped, session);
     await appendMeosAudit(req, session, action, details);
     sendJson(res, 200, {
       ok: true,
@@ -1192,7 +1199,9 @@ async function sendMeosMutationResponse(req, res, action, details, handler, opti
     requireMeosCsrf(req, session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
     const body = options.readBody === false ? {} : await readMeosBody(req);
-    const payload = await handler(meosStoreForRequest(req, session), session, body);
+    const store = meosStoreForRequest(req, session);
+    const scoped = store.scoped?.(session, action, details, body) || store;
+    const payload = await handler(scoped, session, body);
     await appendMeosAudit(req, session, action, {
       ...details,
       personId: payload.person?.id || "",
@@ -1285,6 +1294,7 @@ function meosProcessVerbalFromBody(body = {}, session = null, options = {}) {
     subjectBsn: linkedPerson?.bsn || meosText(body.subjectBsn, "BSN", { max: 80 }),
     subjectFingerprint: linkedPerson?.fingerprint || meosText(body.subjectFingerprint, "Vingerafdruk", { max: 80 }),
     summary: meosText(body.summary, "Samenvatting", { max: 1000 }),
+    participants: body.participants,
     fields: meosProcessVerbalFieldsFromBody(body.fields),
     related,
     createdBy: meosCreatedBy(session),

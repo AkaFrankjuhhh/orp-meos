@@ -59,7 +59,7 @@ grant select on meos_housing_view to meos_readonly;
 grant select on meos_arrest_warrants_view to meos_readonly;
 ```
 
-MEOS gebruikt alleen `select` voor FiveM basisdata. Strafbladen, notities, boetes, PV's en persoonlijke dashboardnotities staan transactioneel in de eigen MEOS database. Zolang `MEOS_DATA_SOURCE=demo` actief is, bewaart MEOS de volledige actuele demo-dataset atomisch via `MEOS_CASE_DATA_PATH` zodat serviceherstarts geen wijzigingen wissen.
+MEOS gebruikt alleen `select` voor FiveM basisdata. Strafbladen, notities, boetes, PV's en persoonlijke dashboardnotities staan transactioneel in de eigen MEOS database. De demo start leeg. Voor de [afgeschermde ORP-pilot](meos-orp-pilot.md) bestaat een afzonderlijke opslag.
 
 MEOS normaliseert server-side:
 

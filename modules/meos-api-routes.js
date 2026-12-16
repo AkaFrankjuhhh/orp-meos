@@ -97,8 +97,8 @@ function createMeosApiRoutes(context = {}) {
     if (parentId) {
       const rows = await store.listProcessVerbals(meosProcessVerbalAccessFromSession(session));
       const parent = rows.find((entry) => String(entry.id || "") === parentId);
-      if (!parent) {
-        const error = new Error("Het oorspronkelijke proces-verbaal is niet toegankelijk of bestaat niet meer.");
+      if (!parent || parent.status !== "definitief") {
+        const error = new Error("Kies een toegankelijk definitief proces-verbaal als origineel.");
         error.status = 409;
         throw error;
       }
@@ -152,6 +152,16 @@ function createMeosApiRoutes(context = {}) {
           permissions: session.profile?.permissions || {}
         }
       });
+      return true;
+    }
+
+    if (url.pathname === "/api/meos/desk" && ["GET", "POST"].includes(req.method)) {
+      const write = req.method === "POST";
+      const respond = write ? sendMeosMutationResponse : sendMeosStoreResponse;
+      await respond(req, res, write ? "desk.update" : "desk.read", {}, async (store, session, body) => {
+        if (!store.dashboard) throw Object.assign(new Error("Pilot niet beschikbaar."), { status: 404 });
+        return { desk: write ? await store.updateDesk(body) : await store.dashboard() };
+      }, { permission: write ? "canWriteEntries" : "canViewEntries" });
       return true;
     }
 
@@ -301,6 +311,12 @@ function createMeosApiRoutes(context = {}) {
       const value = meosNestedPathParam(url.pathname, "/api/meos/people/", "/records");
       await sendMeosMutationResponse(req, res, "records.add", { person: value }, async (store, session, body) => {
         const record = await meosRecordFromBody(body, session);
+        if (body.processVerbalId) {
+          const rows = await store.listProcessVerbals(meosProcessVerbalAccessFromSession(session));
+          const pv = rows.find(row => row.id === body.processVerbalId && row.status === "definitief" && row.related?.personId === value);
+          if (!pv) throw Object.assign(new Error("Kies een toegankelijk definitief PV van deze persoon."), { status: 409 });
+          record.processVerbalId = pv.id;
+        }
         const fine = meosShouldCreateFine(body) ? meosFineFromBody(body, session, record) : null;
         if (fine && typeof store.addPersonRecordWithFine === "function") {
           return store.addPersonRecordWithFine(value, record, fine);

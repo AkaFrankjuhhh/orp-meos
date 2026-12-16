@@ -20,7 +20,7 @@ LSPD_MDT_PUBLIC_DEMO=true
 ```
 
 Er is geen Discord callback, botrol of accountkoppeling nodig. De test gebruikt
-een vast fictief profiel en een aparte in-memory demostore. Toevoegingen kunnen
+de aanduiding `Public preview` en start met een leeg register in het geheugen. Toevoegingen kunnen
 tijdens het testen worden opgeslagen, maar verdwijnen na een herstart van de
 service. Echte MEOS-, FiveM- en auditgegevens zijn niet bereikbaar via deze host.
 

@@ -61,11 +61,31 @@ async function parseResponse(response) {
   }
 }
 
+// Suggest only close matches. Never approximate an identifier or auto-select someone.
+function closeName(name, query) {
+  const clean = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const needle = clean(query);
+  return [clean(name), ...clean(name).split(" ")].some(word => {
+    let costs = Array.from({ length: needle.length + 1 }, (_, i) => i);
+    for (const char of word.slice(0, needle.length + 1)) {
+      const next = [costs[0] + 1];
+      for (let i = 0; i < needle.length; i++) {
+        next.push(Math.min(next[i] + 1, costs[i+1] + 1, costs[i] + (char === needle[i] ? 0 : 1)));
+      }
+      if (next.at(-1) <= 1) return true;
+      costs = next;
+    }
+    return false;
+  });
+}
+
 function createCitizenLookup({ apiKey, fetchImpl = globalThis.fetch, now = Date.now } = {}) {
   const cache = new Map();
   const pending = new Map();
   let requests = [];
   let retryAt = 0;
+  let lastSuccess = "", lastError = "", remaining = null;
+  const samples = [];
   const busy = () => problem(429, "Het burgerregister is druk. Probeer het over een minuut opnieuw.");
 
   async function request(field, value) {
@@ -96,6 +116,8 @@ function createCitizenLookup({ apiKey, fetchImpl = globalThis.fetch, now = Date.
       throw problem(502, "Het burgerregister kon het verzoek niet verwerken.");
     }
     const rows = await parseResponse(response);
+    const quota = response.headers?.get("x-ratelimit-remaining") ?? response.headers?.get("ratelimit-remaining");
+    remaining = /^\d+$/.test(quota) ? Number(quota) : null;
     if (field !== "name") {
       if (rows.some(person => person[field] !== value)) throw problem(502, "Afwijkend nummer in het burgerregister.");
       if (rows.length > 1) throw problem(409, "Het nummer is niet uniek. Er is niets gekoppeld.");
@@ -103,26 +125,42 @@ function createCitizenLookup({ apiKey, fetchImpl = globalThis.fetch, now = Date.
     return rows;
   }
 
-  async function lookup(field, value) {
+  async function lookup(field, value, fresh) {
     const key = field + "=" + value.toLowerCase();
     const cached = cache.get(key);
-    if (cached?.expires > now()) return cached.rows;
+    if (!fresh && cached?.expires > now()) return cached.rows;
     if (!pending.has(key)) {
+      const start = now();
       pending.set(key, request(field, value).then(rows => {
+        lastSuccess = new Date(now()).toISOString();
+        lastError = "";
+        samples.push(now() - start);
+        if (samples.length > 50) samples.shift();
         if (cache.size >= 200) cache.delete(cache.keys().next().value);
         cache.set(key, { rows, expires: now() + (rows.length ? 30000 : 3000) });
         return rows;
-      }).finally(() => pending.delete(key)));
+      }).catch(error => { lastError = error.status || 503; throw error; }).finally(() => pending.delete(key)));
     }
     return pending.get(key);
   }
 
-  return async function search(query, field) {
+  async function search(query, field, { fresh, suggest } = {}) {
     const queries = queriesFor(query, field);
-    const rows = (await Promise.all(queries.map(([key, value]) => lookup(key, value)))).flat();
+    const rows = (await Promise.all(queries.map(([key, value]) => lookup(key, value, fresh)))).flat();
+    if (suggest && !rows.length && queries[0]?.[0] === "name" && queries[0][1].length >= 5) {
+      const value = queries[0][1];
+      const prefix = value.slice(0, 3);
+      if (/^\p{L}{3}$/u.test(prefix)) {
+        const nearby = await lookup("name", prefix);
+        return nearby.filter(row => closeName(row.name, value)).map(row => ({ ...row, suggestion: true }));
+      }
+    }
     return rows.filter((row, i) => queries.length === 1 || !row.id || rows.findIndex(p => p.id === row.id) === i)
       .map(row => ({ ...row }));
-  };
+  }
+  search.stats = () => ({ lastSuccess, lastError, remaining,
+    averageMs: samples.length ? Math.round(samples.reduce((a,b) => a+b, 0) / samples.length) : null });
+  return search;
 }
 
 module.exports = { createCitizenLookup };

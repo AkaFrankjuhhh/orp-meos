@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const { buildDemoMeosPeople } = require(path.join(process.cwd(), "modules", "meos-demo-data"));
+const { buildDemoMeosPeople } = require(path.join(process.cwd(), "tests", "fixtures", "meos-people"));
 const { normalizeOrpBsn, normalizeOrpFingerprint, normalizeVehiclePlate } = require(path.join(process.cwd(), "modules", "meos-normalization"));
 const { createDemoMeosStore } = require(path.join(process.cwd(), "modules", "meos-store-demo"));
 const { CachedMeosStore, createMeosStore, meosStoreConfigFromEnv } = require(path.join(process.cwd(), "modules", "meos-store"));
@@ -12,16 +12,13 @@ const { createFiveMMeosStore, mapPersonRow, mapVehicleRow, sqlIdentifier } = req
 
 test("MEOS demo data lives outside the browser bundle", () => {
   const people = buildDemoMeosPeople();
-  const demoPeople = people.slice(3);
-
-  assert.equal(people.length, 53);
-  assert.equal(demoPeople.length, 50);
+  assert.deepEqual(createDemoMeosStore().people, []);
   assert.ok(people.some((person) => person.bsn === "ORP-BSN-44499819"));
   assert.ok(people.some((person) => person.fingerprint === "ORP-V-38445989"));
 });
 
 test("MEOS demo store searches people, vehicles and arrest warrants", async () => {
-  const store = createDemoMeosStore();
+  const store = createDemoMeosStore({ people: buildDemoMeosPeople() });
 
   const peopleByBsn = await store.listPeople({ query: "ORP-BSN-44499819", field: "bsn" });
   assert.equal(peopleByBsn.length, 1);
@@ -51,12 +48,12 @@ test("MEOS demo store searches people, vehicles and arrest warrants", async () =
   assert.equal(vehicle.stolenReason, "Aangifte diefstal bij Vespucci");
 
   const warrants = await store.listWarrants();
-  assert.ok(warrants.length >= 10);
+  assert.ok(warrants.length >= 1);
   assert.ok(warrants.some((warrant) => warrant.person.name === "Damian Kroes"));
 });
 
 test("MEOS demo store can add profile records and notes", async () => {
-  const store = createDemoMeosStore();
+  const store = createDemoMeosStore({ people: buildDemoMeosPeople() });
 
   const recordResult = await store.addPersonRecord("ernie-nugz", {
     date: "18 aug. 2026",
@@ -98,7 +95,7 @@ test("MEOS demo store can add profile records and notes", async () => {
 });
 
 test("MEOS demo store keeps process-verbaal visibility scoped to the author", async () => {
-  const store = createDemoMeosStore();
+  const store = createDemoMeosStore({ people: buildDemoMeosPeople() });
   const frank = { name: "Frank Bright", rank: "Brigade-Generaal", serviceNumber: "70-04", discordId: "1" };
   const slak = { name: "Slak G", rank: "Adjudant", serviceNumber: "73-01", discordId: "2" };
 
@@ -193,7 +190,7 @@ test("MEOS demo store keeps process-verbaal visibility scoped to the author", as
 });
 
 test("MEOS demo store can delete records, notes and fines", async () => {
-  const store = createDemoMeosStore();
+  const store = createDemoMeosStore({ people: buildDemoMeosPeople() });
 
   const recordDelete = await store.deletePersonRecord("ernie-nugz", "record-0");
   assert.equal(recordDelete.deleted.type, "record");
@@ -219,12 +216,12 @@ test("MEOS store factory defaults to cached demo data", async () => {
   assert.equal(config.caseStorage, "json");
   assert.equal(meosStoreConfigFromEnv({ MEOS_CASE_DATABASE_URL: "postgres://configured" }).caseStorage, "postgres");
 
-  const store = createMeosStore({ dataSource: "demo", cacheTtlMs: 2500 });
+  const store = createMeosStore({ dataSource: "demo", people: buildDemoMeosPeople(), cacheTtlMs: 2500 });
   const snapshot = await store.snapshot();
   assert.equal(snapshot.dataSource.type, "demo");
-  assert.equal(snapshot.people.length, 53);
-  assert.ok(snapshot.vehicles.length >= 70);
-  assert.ok(snapshot.warrants.length >= 10);
+  assert.equal(snapshot.people.length, 3);
+  assert.ok(snapshot.vehicles.length >= 5);
+  assert.ok(snapshot.warrants.length >= 1);
 
   const result = await store.addPersonNote("ernie-nugz", {
     date: "18 aug. 2026",
@@ -238,15 +235,15 @@ test("MEOS store factory defaults to cached demo data", async () => {
 });
 
 test("MEOS datasource health reports demo counts and cache state", async () => {
-  const store = createMeosStore({ dataSource: "demo", cacheTtlMs: 2500 });
+  const store = createMeosStore({ dataSource: "demo", people: buildDemoMeosPeople(), cacheTtlMs: 2500 });
   const health = await store.sourceHealth();
 
   assert.equal(health.ok, true);
   assert.equal(health.status, "healthy");
   assert.equal(health.dataSource.type, "demo");
   assert.equal(health.cache.ttlMs, 2500);
-  assert.equal(health.counts.players, 53);
-  assert.ok(health.counts.vehicles >= 70);
+  assert.equal(health.counts.players, 3);
+  assert.ok(health.counts.vehicles >= 5);
   assert.ok(health.checks.some((check) => check.key === "players" && check.required));
 });
 

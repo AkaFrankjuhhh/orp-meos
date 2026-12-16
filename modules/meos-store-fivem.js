@@ -133,7 +133,7 @@ function normalizeCaseData(data = {}) {
   const people = data.people && typeof data.people === "object" ? data.people : {};
   const processVerbals = Array.isArray(data.processVerbals) ? data.processVerbals.map((entry) => normalizeProcessVerbal(entry)) : [];
   const generalNotes = data.generalNotes && typeof data.generalNotes === "object" ? data.generalNotes : {};
-  return { people, processVerbals, generalNotes };
+  return { people, processVerbals, generalNotes, ...(data.desk ? { desk: data.desk } : {}) };
 }
 
 function personCaseBucket(data, personId) {
@@ -174,6 +174,7 @@ function deleteCaseEntry(bucket, collection, entryIdValue, fallbackPrefix) {
 function createCaseRecord(record = {}) {
   return {
     id: record.id || entryId("PV"),
+    processVerbalId: record.processVerbalId || "",
     date: String(record.date || "").trim(),
     sanction: String(record.sanction || "").trim(),
     verbalist: String(record.verbalist || "").trim(),

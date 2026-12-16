@@ -40,11 +40,21 @@ export function renderDataHealthHtml({ health, loading = false, error = "", canV
   const integrity = Array.isArray(health.integrity) ? health.integrity : [];
   const source = health.dataSource || {};
   if (source.type === "orp") {
+    const stats = health.diagnostics || {};
+    const metrics = [
+      ["Laatste contact", stats.lastSuccess ? new Date(stats.lastSuccess).toLocaleString("nl-NL") : "Nog geen"],
+      ["Gemiddelde responstijd", stats.averageMs == null ? "Onbekend" : stats.averageMs + " ms"],
+      ["Resterende aanvragen", stats.remaining ?? "Niet meegestuurd"],
+      ["Laatste foutcode", stats.lastError || "Geen"],
+      ["Lokale opslag", stats.storage || "Onbekend"],
+      ["Laatste back-up (UTC)", stats.backup || "Nog niet bevestigd"]
+    ];
     return `<article class="meos-panel">
       <h2>ORP-burgerregister ${renderHealthPill(health.ok ? "ok" : "error", health.ok)}</h2>
       <p>${escapeHtml(health.message)}</p>
       <p>Zoeken op naam, BSN of vingerafdruk. Voertuigen, woningen, rijbewijzen en signaleringen zijn niet gekoppeld.</p>
-      <p>Registraties in de pilot blijven op deze MEOS-server.</p>
+      <p>Signaleringen en registraties worden in MEOS opgeslagen. Vernieuwen test de verbinding opnieuw.</p>
+      <div class="meos-info-grid">${metrics.map(([label, value]) => `<div class="meos-info-field"><span>${label}</span><strong>${escapeHtml(String(value))}</strong></div>`).join("")}</div>
     </article>`;
   }
   const cacheText = cache.lastSnapshotSuccessAt

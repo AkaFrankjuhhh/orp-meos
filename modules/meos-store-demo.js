@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const { buildDemoMeosPeople, normalize, slugFromValue } = require("./meos-demo-data");
+const { normalize, slugFromValue } = require("./meos-demo-data");
 const { filterProcessVerbals, normalizeProcessVerbal, updateProcessVerbal } = require("./meos-process-verbals");
 
 function clone(value) {
@@ -158,7 +158,7 @@ function deleteFromPersonCollection(person, collection, entryId, fallbackPrefix)
 
 class DemoMeosStore {
   constructor(options = {}) {
-    this.people = Array.isArray(options.people) ? clone(options.people) : buildDemoMeosPeople();
+    this.people = Array.isArray(options.people) ? clone(options.people) : [];
     this.processVerbals = Array.isArray(options.processVerbals) ? clone(options.processVerbals).map((entry) => normalizeProcessVerbal(entry)) : [];
     this.generalNotes = new Map();
     this.persistCaseData = Boolean(options.persistCaseData);
@@ -180,7 +180,7 @@ class DemoMeosStore {
     if (!this.persistenceReady) {
       this.persistenceReady = fs.readFile(this.caseDataPath, "utf8").then((content) => {
         const data = JSON.parse(content);
-        if (Array.isArray(data.demoPeople)) this.people = clone(data.demoPeople);
+        if (this.people.length && Array.isArray(data.demoPeople)) this.people = clone(data.demoPeople);
         if (Array.isArray(data.processVerbals)) this.processVerbals = data.processVerbals.map((entry) => normalizeProcessVerbal(entry));
         if (data.generalNotes && typeof data.generalNotes === "object") this.generalNotes = new Map(Object.entries(data.generalNotes));
       }).catch((error) => {

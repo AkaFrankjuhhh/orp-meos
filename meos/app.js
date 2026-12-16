@@ -11,8 +11,10 @@ import {
   shouldNormalizeImageInput,
   todayMeosDate
 } from "./core.js";
-import { renderDataHealthHtml } from "./pages/databron.js";
-import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/burgerregister.js";
+import { renderDataHealthHtml } from "./pages/databron.js?v=20261216-workspace";
+import { setupDesk, refreshDesk, profileDesk, banners, printDocument } from "./pages/desk.js?v=20261216-workspace";
+import { enableDrafts, awaitAutosave, parties, partyFields, signature } from "./pages/drafts.js?v=20261216-workspace";
+import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/burgerregister.js?v=20261216-workspace";
 
 (function () {
   const isLspdVariant = document.documentElement.dataset.meosVariant === "lspd";
@@ -988,6 +990,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
             <strong>${escapeHtml(article?.id || item.articleId)} - ${escapeHtml(article?.title || "Artikel")}</strong>
             <button class="meos-danger-action" type="button" data-remove-wetboek-selection="${escapeHtml(item.articleId)}">Verwijderen</button>
           </div>
+          ${usesCitizenSearch() ? `<small>Actieve eerdere registraties voor dit artikel: ${item.previous || 0}. ${item.suggestion ? "Advies: " + escapeHtml(item.suggestion) : "Controleer de strafregel."}</small>` : ""}
           ${choices.length ? `
             <label>
               <span>Strafregel</span>
@@ -1084,6 +1087,9 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
                 <span>Sanctie</span>
                 <input data-wetboek-field="sanction" type="text" maxlength="80" value="${escapeHtml(wetboekRecordState.sanction || "PV")}" />
               </label>
+              ${usesCitizenSearch() ? `<label class="wide"><span>Definitief PV koppelen (optioneel)</span>
+                <select data-wetboek-field="processVerbalId"><option value="">Geen PV</option>
+                ${processVerbalState.relatedRows.filter(r => r.related?.personId === person.id && r.status === "definitief").map(r => `<option value="${escapeHtml(r.id)}" ${r.id === wetboekRecordState.processVerbalId ? "selected" : ""}>${escapeHtml(r.title + " · " + r.date)}</option>`).join("")}</select></label>` : ""}
               <label class="wide">
                 <span>Extra notitie</span>
                 <textarea data-wetboek-field="extraNote" rows="3" maxlength="1200" placeholder="Bijv. context, locatie of bijzonderheden">${escapeHtml(wetboekRecordState.extraNote)}</textarea>
@@ -1132,6 +1138,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     }
     modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     wetboekRecordState.personId = personId;
+    wetboekRecordState.processVerbalId = "";
     wetboekRecordState.formError = "";
     wetboekRecordState.query = "";
     wetboekRecordState.category = "all";
@@ -1169,9 +1176,14 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       renderWetboekRecordModal();
       return;
     }
-    const choice = wetboekArticleChoices(article)[0] || null;
+    const previous = (findPersonStrict(wetboekRecordState.personId)?.records || []).filter(r => r.articleIds?.includes(article.id)).length;
+    const choices = wetboekArticleChoices(article);
+    const ordinal = [/^eerste\b/i, /^tweede\b/i, /^(meerdere|derde)\b/i][Math.min(2, previous)];
+    const suggested = usesCitizenSearch() && choices.find(c => ordinal.test(String(c.row?.Veroordeling || "").trim()));
+    const choice = suggested || choices[0] || null;
     const modifiers = wetboekArticleModifier(article.id);
     wetboekRecordState.selected.push({
+      previous, suggestion: suggested?.row.Veroordeling || "",
       articleId: article.id,
       tableIndex: choice?.tableIndex || "",
       rowIndex: choice?.rowIndex || "",
@@ -1256,6 +1268,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       note,
       source: "wetboek",
       articleIds: wetboekRecordState.selected.map((item) => item.articleId).filter(Boolean),
+      processVerbalId: wetboekRecordState.processVerbalId || "",
       articleSelections: wetboekRecordState.selected.map((item) => ({
         articleId: item.articleId,
         tableIndex: item.tableIndex,
@@ -1328,6 +1341,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       renderWarrantOverview();
       renderQuickSearch();
       renderDataSourceStatus();
+      if (usesCitizenSearch()) startPilot();
     } catch (error) {
       meosDataLoaded = false;
       meosDataError = error.message || "MEOS data kon niet worden geladen.";
@@ -1524,7 +1538,9 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     if (page === "auditlog" && !canViewAudit()) page = "dashboard";
     if (page === "databron" && !canViewDataHealth()) page = "dashboard";
     if (page === "aangifte" && options.preserveProcessVerbalDraft !== true) resetAangifteDraft();
+    if (activePage !== page && options.updateUrl !== false) window.scrollTo(0, 0);
     activePage = page;
+    if (usesCitizenSearch() && ["dashboard", "arrestatiebevelen", "auditlog"].includes(page)) refreshDesk();
     $$(".meos-page").forEach((element) => element.classList.toggle("active", element.dataset.page === page));
     const navPage = options.nav || (page === "profile" ? "personen" : page === "vehicle" ? "voertuigen" : page === "aangifte" ? "proces-verbaal" : page);
     $$(".meos-nav-item").forEach((button) => button.classList.toggle("active", button.dataset.section === navPage));
@@ -1535,6 +1551,57 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     if (!options.loadingProfile && (page === "profile" || page === "vehicle")) loadRelatedProcessVerbals();
     if (page === "auditlog") loadAuditLog();
     if (page === "databron") loadDataHealth();
+  }
+
+  async function openDeskDraft(id) {
+    const { processVerbals } = await apiJson("/api/meos/process-verbals?scope=mine");
+    const row = processVerbals.find(r => r.id === id);
+    if (!row) throw new Error("Dit concept bestaat niet meer.");
+    Object.assign(processVerbalState, { editingId: id, activeType: row.type, supplementSource: null, prefillPersonId: "",
+      query: "", scope: "mine", typeFilter: "all", author: "", loaded: true, rows: processVerbals, formError: "" });
+    setPage("proces-verbaal");
+  }
+
+  function startPilot() {
+    setupDesk({
+      manager: canDeleteMeosEntries, open: openCitizen, page: () => activePage, draft: openDeskDraft,
+      person: () => findPersonStrict(activePersonId), organization: () => currentMeosProfile.organizationKey,
+      search: () => { setPage("personen"); renderPeople(); }
+    });
+    let refreshing = false;
+    setInterval(async () => {
+      if (document.hidden || refreshing || profileRequest || $("#deskDialog")?.open) return;
+      if (["dashboard","arrestatiebevelen"].includes(activePage)) return refreshDesk();
+      if (activePage !== "profile" || !activePersonId) return;
+      const item = findPersonStrict(activePersonId);
+      if (!item) return;
+      refreshing = true;
+      try {
+        const { person } = await apiJson("/api/meos/people/" + encodeURIComponent(item.id), {
+          headers: { "X-MEOS-Background": "1" }, cache: "no-store"
+        });
+        if (activePage !== "profile" || item !== findPersonStrict(activePersonId) || person.id !== item.id) return;
+        for (const key of ["name", "gender", "bsn", "height", "birthDate", "fingerprint", "signals"]) item[key] = person[key];
+        $("#profileTitle").textContent = "Persoon " + item.name;
+        $("#profileBreadcrumb").textContent = "Personen / " + item.name;
+        const values = [item.gender, item.bsn, item.birthDate, item.height, item.fingerprint, signalStatus(item)];
+        $("#profileView [data-identity] strong").forEach((el,i) => { el.textContent = values[i] || "—"; });
+        $("#profileView [data-signals]").innerHTML = banners(item);
+        const copy = $('#profileView [data-desk="copy"]')[1];
+        if (copy) {
+          copy.hidden = !item.fingerprint;
+          copy.dataset.id = item.fingerprint || "";
+        }
+        $("[data-check-time]").textContent = "ORP-profiel gecontroleerd om " + new Date().toLocaleTimeString("nl-NL");
+      } catch {
+        if (item === findPersonStrict(activePersonId) && $("[data-check-time]")) $("[data-check-time]").textContent = "Controle mislukt. Gegevens kunnen verouderd zijn.";
+      } finally { refreshing = false; }
+    }, 60000);
+  }
+
+  function signalStatus(person) {
+    if (!usesCitizenSearch()) return person.status;
+    return person.signals?.map(r => r.type).join(" · ") || "Geen actieve MEOS-signalering";
   }
 
   function renderPeople() {
@@ -1871,28 +1938,23 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     target.innerHTML = `
       <div class="meos-profile-col">
         <article class="meos-panel">
+          ${usesCitizenSearch() ? `<div data-signals>${banners(person)}</div>` : ""}
           <div class="meos-card-title">
             <h2 id="profileTitle">Persoon ${escapeHtml(profileTitle)}</h2>
             ${renderProfileProcessVerbalAction(person)}
           </div>
-          <div class="meos-info-grid">
+          <div class="meos-info-grid" data-identity>
             <div class="meos-info-field"><span>Geslacht</span><strong>${escapeHtml(person.gender)}</strong></div>
             <div class="meos-info-field"><span>BSN</span><strong>${escapeHtml(person.bsn)}</strong></div>
-            <div class="meos-info-field"><span>Geboortedatum</span><strong>${escapeHtml(person.birthDate)}</strong></div>
-            <div class="meos-info-field"><span>Lengte</span><strong>${escapeHtml(person.height)}</strong></div>
-            <div class="meos-info-field"><span>Vingerafdruk</span><strong>${escapeHtml(person.fingerprint)}</strong></div>
-            <div class="meos-info-field"><span>Status</span><strong>${escapeHtml(person.status)}</strong></div>
+            <div class="meos-info-field"><span>Geboortedatum</span><strong>${escapeHtml(person.birthDate || "—")}</strong></div>
+            <div class="meos-info-field"><span>Lengte</span><strong>${escapeHtml(person.height || "—")}</strong></div>
+            <div class="meos-info-field"><span>Vingerafdruk</span><strong>${escapeHtml(person.fingerprint || "—")}</strong></div>
+            <div class="meos-info-field"><span>Status</span><strong>${escapeHtml(signalStatus(person))}</strong></div>
           </div>
           <div class="meos-license-list">${person.licenses.map((license) => `<span>${escapeHtml(license)}</span>`).join("")}</div>
         </article>
 
-        ${usesCitizenSearch() ? `
-          <article class="meos-panel">
-            <h2>ORP-burgerregister</h2>
-            <p>Voertuigen, woningen, rijbewijzen en signaleringen zijn via deze koppeling onbekend.</p>
-            <p>Dit dossier toont alleen registraties uit de MEOS-pilot.</p>
-          </article>
-        ` : `
+        ${usesCitizenSearch() ? profileDesk(person, canWrite) : `
         <article class="meos-panel">
           <div class="meos-card-title">
             <h2>Voertuigen aantal: ${personVehicles.length}</h2>
@@ -1929,7 +1991,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
           <div class="meos-card-title">
             <h2>Gerelateerde PV's</h2>
           </div>
-          ${renderRelatedProcessVerbals(processVerbalRowsForPerson(person))}
+          <div data-person-pvs>${renderRelatedProcessVerbals(processVerbalRowsForPerson(person))}</div>
         </article>
 
         <article class="meos-panel">
@@ -1978,6 +2040,8 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     ].filter(Boolean);
     return `
       ${renderWetboekBadges(badges)}
+      ${usesCitizenSearch() ? `<div class="desk-actions"><button type="button" class="meos-secondary" data-desk="record" data-id="${escapeHtml(record.id)}">Print / PDF</button>
+        ${record.processVerbalId && processVerbalById(record.processVerbalId) ? `<button type="button" class="meos-secondary" data-open-process-verbal="${escapeHtml(record.processVerbalId)}">Gekoppeld PV</button>` : ""}</div>` : ""}
       <div class="meos-record-body">
         <div>
           <div class="meos-info-field"><span>Sanctie</span><strong>${escapeHtml(record.sanction)}</strong></div>
@@ -2208,6 +2272,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       summary: row?.summary || (supplement
         ? `${isLspdVariant ? "Supplement to Report" : "Aanvullend op PV"} ${supplement.id || ""}: ${supplement.title || supplement.typeLabel || ""}`.trim()
         : ""),
+      participants: row?.participants || [],
       fields: row?.fields || defaultFields,
       related,
       document: row?.document || "",
@@ -2236,6 +2301,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       subjectBirthDate: data.subjectBirthDate || linkedPerson?.birthDate || "",
       subjectBsn: canonicalMeosIdentity(data.subjectBsn || linkedPerson?.bsn || ""),
       subjectFingerprint: canonicalMeosIdentity(data.subjectFingerprint || linkedPerson?.fingerprint || ""),
+      participants: parties(form),
       summary: data.summary || "",
       fields,
       related,
@@ -2315,6 +2381,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       draft.location ? `Locatie: ${draft.location}` : ""
     ].filter(Boolean);
     const subject = [
+      ...(draft.participants || []).map(p => p.role + ": " + p.name),
       draft.subjectName ? `Betrokkene: ${draft.subjectName}` : "",
       draft.subjectBirthDate ? `Geboortedatum: ${draft.subjectBirthDate}` : "",
       draft.subjectBsn ? `BSN: ${draft.subjectBsn}` : "",
@@ -2448,13 +2515,14 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     const row = processVerbalById(processVerbalState.editingId);
     const draft = processVerbalDraftFromRow(row);
     const config = processVerbalConfig(draft.type);
-    const readonly = draft.status === "definitief";
-    const preview = draft.document || composeProcessVerbalDocument(draft);
+    const final = draft.status === "definitief";
+    const readonly = final || Boolean(usesCitizenSearch() && row && row.createdByKey !== "discord:" + currentMeosProfile?.discordId);
+    const preview = isLspdVariant ? composeProcessVerbalDocument(draft) : draft.document || composeProcessVerbalDocument(draft);
     return `
       <form class="meos-pv-form" data-process-verbal-form data-process-verbal-id="${escapeHtml(draft.id)}">
         <div class="meos-card-title">
           <h2>${escapeHtml(row ? "PV openen" : "Nieuw PV opstellen")}</h2>
-          <span class="meos-chip ${readonly ? "ok" : "info"}">${escapeHtml(readonly ? "Definitief" : "Concept")}</span>
+          <span class="meos-chip ${readonly ? "ok" : "info"}">${escapeHtml(final ? "Definitief" : "Concept")}</span>
         </div>
         <input name="type" type="hidden" value="${escapeHtml(draft.type)}" />
         <div class="meos-form-grid">
@@ -2487,19 +2555,20 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
             <span>Samenvatting</span>
             <textarea name="summary" rows="3" maxlength="1000" placeholder="Korte zakelijke samenvatting van dit PV." ${readonly ? "disabled" : ""}>${escapeHtml(draft.summary)}</textarea>
           </label>
+          ${usesCitizenSearch() ? partyFields(draft, readonly) : ""}
           ${config.fields.map((field) => renderProcessVerbalFieldInput(draft, field, readonly)).join("")}
         </div>
         <p class="meos-form-error" data-form-error ${processVerbalState.formError ? "" : "hidden"}>${escapeHtml(processVerbalState.formError)}</p>
         <div class="meos-pv-preview-block">
           <h3>Live preview</h3>
-          <pre id="processVerbalPreview">${escapeHtml(preview)}</pre>
+          <pre id="processVerbalPreview">${escapeHtml([preview, isLspdVariant ? "" : signature(row)].filter(Boolean).join("\n\n"))}</pre>
         </div>
         <div class="meos-form-actions">
-          ${readonly ? '<span class="meos-chip ok">Definitief opgeslagen - alleen aanvullend PV maken.</span>' : `
+          ${readonly ? '<span class="meos-chip ok">Alleen lezen</span>' : `
             <button class="meos-secondary muted" type="button" data-save-process-verbal="concept">Concept opslaan</button>
             <button class="meos-primary" type="button" data-save-process-verbal="definitief">Definitief opslaan</button>
           `}
-          ${readonly ? '<button class="meos-secondary" type="button" data-supplement-process-verbal>Aanvullend PV maken</button>' : ""}
+          ${final ? '<button class="meos-secondary" type="button" data-supplement-process-verbal>Aanvullend PV maken</button>' : ""}
           <button class="meos-secondary" type="button" data-export-process-verbal>Print / PDF</button>
         </div>
       </form>
@@ -2696,7 +2765,16 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       processVerbalState.relatedRows = [];
     } finally {
       processVerbalState.relatedLoading = false;
-      if (activePage === "profile" && !profileRequest && activePersonId) renderProfile(activePersonId, { updateUrl: false });
+      if (activePage === "profile" && !profileRequest && activePersonId) {
+        const panel = $("#profileView [data-person-pvs]");
+        if (panel) {
+          const person = findPerson(activePersonId);
+          panel.innerHTML = renderRelatedProcessVerbals(processVerbalRowsForPerson(person));
+          const selected = Number($(".meos-date-tabs .active")?.dataset.recordIndex || 0);
+          if (person.records[selected] && $("#recordDetail")) $("#recordDetail").innerHTML = renderRecord(person.records[selected], selected, person);
+        }
+        else renderProfile(activePersonId, { updateUrl: false });
+      }
       if (activePage === "vehicle") renderVehicleDetail(activeVehiclePlate, { updateUrl: false });
     }
   }
@@ -2860,41 +2938,12 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
   }
 
   function exportProcessVerbalPdf(row = null, form = null) {
-    const draft = row || processVerbalDraftFromForm(form || $("[data-process-verbal-form]") || document.createElement("form"), "concept");
-    const title = String(draft.title || draft.typeLabel || "proces-verbaal").replace(/[^\w\s.-]+/g, "").trim() || "proces-verbaal";
-    const documentText = draft.document || composeProcessVerbalDocument(draft);
-    const exportWindow = window.open("", "_blank", "width=900,height=1100");
-    if (!exportWindow) {
-      const blob = new Blob([documentText], { type: "text/plain;charset=utf-8" });
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = `${title}.txt`;
-      link.click();
-      URL.revokeObjectURL(link.href);
-      return;
-    }
-    exportWindow.opener = null;
-    exportWindow.document.write(`<!doctype html>
-      <html lang="nl">
-        <head>
-          <meta charset="utf-8" />
-          <title>${escapeHtml(title)}</title>
-          <style>
-            body { font: 14px/1.5 Arial, sans-serif; color: #111; margin: 32px; }
-            h1 { font-size: 22px; margin: 0 0 18px; }
-            pre { white-space: pre-wrap; font: 13px/1.55 Consolas, monospace; }
-            @media print { button { display: none; } body { margin: 18mm; } }
-          </style>
-        </head>
-        <body>
-          <button onclick="window.print()">Print / opslaan als PDF</button>
-          <h1>${escapeHtml(title)}</h1>
-          <pre>${escapeHtml(documentText)}</pre>
-        </body>
-      </html>`);
-    exportWindow.document.close();
-    exportWindow.focus();
-    setTimeout(() => exportWindow.print(), 250);
+    const existing = row || processVerbalById(form?.dataset.processVerbalId);
+    const draft = form?.querySelector("[data-save-process-verbal]") ? processVerbalDraftFromForm(form) : existing;
+    if (!draft) return;
+    const printable = isLspdVariant ? composeProcessVerbalDocument(draft) : draft.document || composeProcessVerbalDocument(draft);
+    printDocument(draft.title, [printable, isLspdVariant ? "" : signature(draft)].filter(Boolean).join("\n\n"),
+      isLspdVariant ? "lspd" : draft.createdBy?.organizationKey || currentMeosProfile.organizationKey);
   }
 
   async function submitProcessVerbal(status = "concept", form = null) {
@@ -2906,6 +2955,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     try {
       const body = processVerbalDraftFromForm(form, status);
       setProcessVerbalBusy(true, form);
+      await awaitAutosave(form);
       const id = form.dataset.processVerbalId || "";
       const payload = await apiJson(id ? `/api/meos/process-verbals/${encodeURIComponent(id)}` : "/api/meos/process-verbals", {
         method: id ? "PUT" : "POST",
@@ -3228,12 +3278,12 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
         return;
       }
 
-      if (event.target.closest("[data-toggle-record-form]")) {
+      if (event.target.closest("[data-toggle-record-form], [data-quick-record]")) {
         openWetboekRecordModal(activePersonId);
         return;
       }
 
-      if (event.target.closest("[data-toggle-note-form]")) {
+      if (event.target.closest("[data-toggle-note-form], [data-quick-note]")) {
         toggleEntryForm("[data-meos-add-note-form]");
         return;
       }
@@ -3320,6 +3370,7 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
       }
 
       if (event.target.closest("[data-refresh-audit-log]")) {
+        if (usesCitizenSearch()) refreshDesk();
         loadAuditLog(true);
         return;
       }
@@ -3435,6 +3486,27 @@ import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/b
     }
     try {
       await loadMeosData();
+      if (usesCitizenSearch()) enableDrafts(processVerbalDraftFromForm, (row, form) => {
+        if (form.isConnected && !form.closest("#meosProcessVerbalModal") && form.closest(".meos-page.active")) {
+          processVerbalState.editingId = row.id;
+          processVerbalState.rows = [row, ...processVerbalState.rows.filter(r => r.id !== row.id)];
+        }
+        processVerbalState.loaded = false;
+        processVerbalState.relatedLoaded = false;
+        if (activePage === "dashboard") refreshDesk();
+      }, updateProcessVerbalPreview);
+      if (!isLspdVariant) {
+        let timer;
+        const reset = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            document.body.replaceChildren();
+            logoutMeosProfile().catch(() => window.location.replace("/"));
+          }, 30 * 60 * 1000);
+        };
+        ["keydown","pointerdown","input"].forEach(name => document.addEventListener(name, reset));
+        reset();
+      }
       await loadGeneralNote();
       applyRouteFromLocation();
     } catch {

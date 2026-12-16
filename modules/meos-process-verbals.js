@@ -118,6 +118,13 @@ function normalizeProcessVerbalRelated(related = {}) {
   };
 }
 
+function normalizeParticipants(rows) {
+  const roles = ["Verdachte", "Getuige", "Slachtoffer", "Aangever", "Medeverbalisant"];
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, 20).filter(row => roles.includes(row?.role) && typeof row.name === "string" && row.name.trim())
+    .map(row => ({ role: row.role, name: text(row.name, 160).replace(/\s+/g, " ") }));
+}
+
 function processVerbalDocument(input = {}) {
   const type = normalizeProcessVerbalType(input.type);
   const createdBy = input.createdBy || {};
@@ -149,6 +156,7 @@ function processVerbalDocument(input = {}) {
     `Rang / dienstnummer: ${[createdBy.rank, createdBy.serviceNumber].filter(Boolean).join(" / ") || "-"}`,
     "",
     input.subjectName ? `Betrokkene: ${input.subjectName}` : "",
+    ...normalizeParticipants(input.participants).map(row => row.role + ": " + row.name),
     input.subjectBirthDate ? `Geboortedatum: ${input.subjectBirthDate}` : "",
     input.subjectBsn ? `BSN: ${input.subjectBsn}` : "",
     input.subjectFingerprint ? `Vingerafdruk: ${input.subjectFingerprint}` : "",
@@ -193,9 +201,10 @@ function normalizeProcessVerbal(input = {}, options = {}) {
     subjectBsn: text(input.subjectBsn, 80),
     subjectFingerprint: text(input.subjectFingerprint, 80),
     summary: text(input.summary, 1000),
+    participants: normalizeParticipants(input.participants),
     fields: normalizeProcessVerbalFields(input.fields),
     related: normalizeProcessVerbalRelated(input.related),
-    document: text(input.document, 16000),
+    document: text(input.document, 180000),
     createdAt: text(input.createdAt || now, 80),
     updatedAt: text(input.updatedAt || now, 80),
     finalizedAt,
@@ -204,8 +213,14 @@ function normalizeProcessVerbal(input = {}, options = {}) {
   };
   validateFinalProcessVerbal(normalized);
   const hasStructuredContent = Boolean(normalized.summary || Object.values(normalized.fields).some(Boolean));
-  if (hasStructuredContent || !normalized.document) {
-    normalized.document = text(processVerbalDocument(normalized), 16000);
+  if (!input.signature && (hasStructuredContent || !normalized.document)) {
+    normalized.document = text(processVerbalDocument(normalized), 180000);
+  }
+  if (finalizedAt && (input.signature || !input.finalizedAt || options.sign)) {
+    const digest = require("node:crypto").createHash("sha256")
+      .update(JSON.stringify([normalized.id, createdByKey, finalizedAt, normalized.document])).digest("hex");
+    normalized.signature = input.signature || digest;
+    normalized.signatureValid = normalized.signature === digest;
   }
   return normalized;
 }
@@ -286,6 +301,7 @@ function updateProcessVerbal(existing = {}, patch = {}, options = {}) {
   return normalizeProcessVerbal({
     ...existing,
     ...patch,
+    document: patch.document || "",
     id: existing.id,
     createdAt: existing.createdAt,
     createdBy: existing.createdBy,
@@ -294,7 +310,7 @@ function updateProcessVerbal(existing = {}, patch = {}, options = {}) {
     finalizedAt: normalizeProcessVerbalStatus(patch.status || existing.status) === "definitief"
       ? existing.finalizedAt || now
       : ""
-  }, { now });
+  }, { now, sign: true });
 }
 
 module.exports = {

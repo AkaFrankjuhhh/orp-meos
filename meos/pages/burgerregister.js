@@ -18,13 +18,13 @@ export function configureCitizenSearch(source) {
   $("#dashboardSyncLine").textContent = source.configured
     ? "ORP-burgerregister · Personen worden op aanvraag opgehaald."
     : "Het ORP-burgerregister is nog niet ingesteld.";
-  $("#dashboardWarrantCount").textContent = "Het burgerregister levert geen signaleringen.";
+
   $("#vehicleSearch").closest(".meos-search-row").remove();
   $("#vehicleTitle + p").textContent = "Kentekens en eigenaren zijn niet beschikbaar in deze pilot.";
   $("#vehicleCount").textContent = "Geen bron";
   $("#vehicleResults").innerHTML = '<div class="meos-empty">De ORP-burgerkoppeling levert geen voertuigen. Bezit is onbekend.</div>';
-  $("#warrantCount").textContent = "Geen bron";
-  $("#warrantOverview").innerHTML = '<div class="meos-empty">Arrestatiebevelen zijn niet beschikbaar via het burgerregister.</div>';
+  $("#warrantCount").textContent = "Laden…";
+  $("#warrantOverview").innerHTML = '<div class="meos-empty">Arrestatiebevelen uit MEOS laden…</div>';
 }
 
 function guidance(q, field) {
@@ -41,14 +41,18 @@ function resultButton(person, pv) {
   button.type = "button";
   button.disabled = !person.id;
   const details = [person.bsn || "Geen BSN · koppelen niet mogelijk", person.fingerprint, person.birthDate].filter(Boolean);
+  if (person.suggestion) details.unshift("Mogelijke overeenkomst");
+  details.unshift(...(person.alerts || []));
   if (pv) {
     button.dataset.pvPersonSelect = person.id;
     choices.set(button, person);
     button.innerHTML = "<strong>" + escapeHtml(person.name) + "</strong><span>" + escapeHtml(details.join(" · ")) + "</span>";
   } else {
     button.className = "meos-result-card meos-person-row";
+    if (person.alerts?.length) button.classList.add("wanted");
     if (person.id) button.dataset.openProfile = person.id;
-    const chips = details.map(value => '<span class="meos-chip">' + escapeHtml(value) + "</span>").join("");
+    const chips = details.map((value,i) => '<span class="meos-chip" ' +
+      (i < (person.alerts?.length || 0) ? "data-alert" : "") + ">" + escapeHtml(value) + "</span>").join("");
     button.innerHTML = "<span><strong>" + escapeHtml(person.name) + '</strong><span class="meos-result-meta">' + chips + "</span></span>";
   }
   return button;
@@ -86,6 +90,7 @@ export function searchCitizens({ input, target, field = "all", count, pv = false
       if (count) count.textContent = people.length + (people.length === 1 ? " resultaat" : " resultaten");
       if (!people.length) return message("Geen personen gevonden.");
       target.replaceChildren(...people.map(person => resultButton(person, pv)));
+      if (!pv) target.dispatchEvent(new Event("meos-search", { bubbles: true }));
     } catch (error) {
       if (current()) message(error.message || "Het burgerregister is tijdelijk niet bereikbaar.");
     }

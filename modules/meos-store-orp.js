@@ -1,6 +1,6 @@
 "use strict";
 
-const { FiveMMeosStore } = require("./meos-store-fivem");
+const { PilotDesk } = require("./meos-desk");
 const { createCitizenLookup } = require("./meos-orp-citizens");
 
 function usesOrpPilot(host, session, ids = process.env.MEOS_ORP_DISCORD_IDS) {
@@ -13,10 +13,10 @@ function usesOrpPilot(host, session, ids = process.env.MEOS_ORP_DISCORD_IDS) {
 
 // Reuse the locked MEOS case writer. The pilot never queries FiveM or shares
 // records, PVs or general notes with the other stores, even on a PostgreSQL host.
-class OrpMeosStore extends FiveMMeosStore {
+class OrpMeosStore extends PilotDesk {
   constructor({ env = process.env, fetchImpl, now } = {}) {
     const basePath = String(env.MEOS_CASE_DATA_PATH || "").trim() || "meos-case-data.json";
-    super({ caseDataPath: basePath + ".orp-pilot.json", localCasesOnly: true });
+    super({ caseDataPath: basePath + ".orp-pilot.json", localCasesOnly: true }, env);
     const apiKey = String(env.ORP_API_KEY || "").trim();
     this.lookup = createCitizenLookup({ apiKey, fetchImpl, now });
     this.source = {
@@ -31,7 +31,15 @@ class OrpMeosStore extends FiveMMeosStore {
   }
 
   async listPeople({ query, field, limit = 10 } = {}) {
-    const people = await this.lookup(query, field);
+    if (this.context) await this.trackSearch(query, field);
+    const people = await this.lookup(query, field, { suggest: true });
+    if (people.length) {
+      const signals = (await this.readCaseData()).desk?.signals || [];
+      for (const person of people) {
+        const labels = signals.filter(r => r.personId === person.id && !r.closedAt && (!r.until || Date.parse(r.until) > Date.now())).map(r => r.type);
+        if (labels.length) person.alerts = labels;
+      }
+    }
     return people.slice(0, Math.min(10, Math.max(1, Number(limit) || 10)));
   }
 
@@ -44,17 +52,17 @@ class OrpMeosStore extends FiveMMeosStore {
       ...row, licenses: [], vehicles: [], houses: [], arrestWarrants: [],
       records: [], notes: [], fines: []
     };
-    this.mergeCaseData([person], await this.readCaseData());
-    return person;
+    return this.decorate(person);
   }
 
   async sourceHealth() {
     const dataSource = this.source;
+    const diagnostics = () => ({ ...this.lookup.stats(), backup: this.backup.lastDay(), storage: this.database ? "PostgreSQL" : "JSON" });
     try {
-      await this.lookup("MEOSKoppelingscontroleZonderPersoon", "name");
-      return { dataSource, ok: true, message: "Het burgerregister is bereikbaar." };
+      await this.lookup("MEOSKoppelingscontroleZonderPersoon", "name", { fresh: true });
+      return { dataSource, diagnostics: diagnostics(), ok: true, message: "Het burgerregister is bereikbaar." };
     } catch (error) {
-      return { dataSource, ok: false, message: error.message };
+      return { dataSource, diagnostics: diagnostics(), ok: false, message: error.message };
     }
   }
 }

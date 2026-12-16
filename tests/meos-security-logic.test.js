@@ -154,7 +154,7 @@ test("MEOS demo runtime data survives a service-store restart", async (t) => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "meos-demo-persist-"));
   t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
   const caseDataPath = path.join(tempDir, "case-data.json");
-  const firstStore = createDemoMeosStore({ persistCaseData: true, caseDataPath });
+  const firstStore = createDemoMeosStore({ people: require("./fixtures/meos-people").buildDemoMeosPeople(), persistCaseData: true, caseDataPath });
 
   await firstStore.saveGeneralNote("discord:123", "Persoonlijke dashboardnotitie");
   const note = await firstStore.addPersonNote("ernie-nugz", {
@@ -178,7 +178,7 @@ test("MEOS demo runtime data survives a service-store restart", async (t) => {
     createdBy: { discordId: "123", name: "Test Agent" }
   });
 
-  const secondStore = createDemoMeosStore({ persistCaseData: true, caseDataPath });
+  const secondStore = createDemoMeosStore({ people: require("./fixtures/meos-people").buildDemoMeosPeople(), persistCaseData: true, caseDataPath });
   const person = await secondStore.getPerson("ernie-nugz");
   assert.ok(person.notes.some((entry) => entry.id === note.note.id));
   assert.ok(person.records.some((entry) => entry.id === combined.record.id));
@@ -187,6 +187,6 @@ test("MEOS demo runtime data survives a service-store restart", async (t) => {
   assert.equal((await secondStore.listProcessVerbals({ actorKey: "discord:123" })).length, 1);
 
   await secondStore.deletePersonFine("ernie-nugz", combined.fine.id);
-  const thirdStore = createDemoMeosStore({ persistCaseData: true, caseDataPath });
+  const thirdStore = createDemoMeosStore({ people: require("./fixtures/meos-people").buildDemoMeosPeople(), persistCaseData: true, caseDataPath });
   assert.equal((await thirdStore.getPerson("ernie-nugz")).fines.some((entry) => entry.id === combined.fine.id), false);
 });

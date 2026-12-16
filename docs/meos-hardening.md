@@ -29,7 +29,7 @@ MEOS_AUDIT_STORAGE=postgres
 MEOS_AUDIT_DATABASE_URL=postgres://meos_app:<wachtwoord>@127.0.0.1:5432/meos
 ```
 
-Zolang de echte FiveM-bron nog niet beschikbaar is, blijft de demo-dataset actief en worden wijzigingen atomisch bewaard in:
+De lege demo bevat geen personen. De afgeschermde [ORP-pilot](meos-orp-pilot.md) gebruikt een eigen opslag naast het basispad.
 
 ```env
 MEOS_DATA_SOURCE=demo

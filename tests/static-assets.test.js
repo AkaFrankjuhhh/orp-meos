@@ -7,11 +7,6 @@ const test = require("node:test");
 const port = 4137;
 const baseUrl = `http://127.0.0.1:${port}`;
 
-function loadMeosPeopleForTest() {
-  const { buildDemoMeosPeople } = require(path.join(process.cwd(), "modules", "meos-demo-data"));
-  return buildDemoMeosPeople();
-}
-
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -123,6 +118,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   const meosRoutesCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-api-routes.js"), "utf8");
   const meosNormalizationCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-normalization.js"), "utf8");
   const meosDemoDataCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-demo-data.js"), "utf8");
+  assert.doesNotMatch(meosDemoDataCode, /basePeople|generateDemoPeople/);
   const meosStoreCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-store.js"), "utf8");
   const meosDemoStoreCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-store-demo.js"), "utf8");
   const meosFiveMStoreCode = fs.readFileSync(path.join(process.cwd(), "modules", "meos-store-fivem.js"), "utf8");
@@ -180,13 +176,13 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(html, /id="meosRecordModal"/);
   assert.match(html, /id="meosProcessVerbalModal"/);
   assert.match(html, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
-  assert.match(html, /meos\.css\?v=20260909-profile-fit/);
-  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-citizens"/);
-  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-citizens"\)/);
+  assert.match(html, /meos\.css\?v=20261216-workspace/);
+  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-workspace"/);
+  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-workspace"\)/);
   assert.match(script, /from "\.\/core\.js"/);
   assert.match(script, /from "\.\/api\.js"/);
   assert.match(script, /import \{ apiJson, setMeosCsrfToken \} from "\.\/api\.js"/);
-  assert.match(script, /from "\.\/pages\/databron\.js"/);
+  assert.match(script, /from "\.\/pages\/databron\.js\?v=20261216-workspace"/);
   assert.match(meosDataHealthCode, /export function renderDataHealthHtml/);
   assert.match(meosApiCode, /export function setMeosCsrfToken/);
   assert.match(meosApiCode, /"X-MEOS-CSRF"/);
@@ -277,8 +273,8 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(meosClientCode, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
   assert.match(meosClientCode, /\/api\/meos\/session/);
   assert.match(meosClientCode, /\/api\/meos\/logout/);
-  assert.match(html, /meos\.css\?v=20260909-profile-fit/);
-  assert.match(html, /meos\/app\.js\?v=20261216-citizens/);
+  assert.match(html, /meos\.css\?v=20261216-workspace/);
+  assert.match(html, /meos\/app\.js\?v=20261216-workspace/);
   assert.match(html, /id="generalNoteForm"/);
   assert.match(html, /id="generalNoteSave" type="submit"/);
   assert.match(meosClientCode, /\$\("#generalNoteForm"\)\?\.addEventListener\("submit", saveGeneralNote\)/);
@@ -388,14 +384,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(meosClientCode, /function vehicleStolenDetail\(/);
   assert.doesNotMatch(meosClientCode, /const basePeople = \[/);
   assert.doesNotMatch(meosClientCode, /generateDemoPeople\(50\)/);
-  assert.match(meosDemoDataCode, /const basePeople = \[/);
-  assert.match(meosDemoDataCode, /generateDemoPeople\(50\)/);
-  assert.match(meosDemoDataCode, /function demoVehiclesForPerson\(/);
-  assert.match(meosDemoDataCode, /function demoRecordsForPerson\(/);
-  assert.match(meosDemoDataCode, /function demoNotesForPerson\(/);
-  assert.match(meosDemoDataCode, /function demoArrestWarrantsForPerson\(/);
-  assert.match(meosDemoDataCode, /ORP-BSN-\$\{demoNumber/);
-  assert.match(meosDemoDataCode, /ORP-V-\$\{demoNumber/);
+
   assert.match(meosStoreCode, /function createMeosStore\(/);
   assert.match(meosStoreCode, /normalizePersonIdentity/);
   assert.match(meosStoreCode, /normalizeVehicleIdentity/);
@@ -473,11 +462,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.doesNotMatch(meosClientCode, /atTeams/);
   assert.doesNotMatch(meosClientCode, /renderAtOverview/);
   assert.match(meosClientCode, /dataset\.meosTheme = nextTheme/);
-  assert.match(html, /ORP-BSN-44499819/);
-  assert.match(html, /ORP-V-38445989/);
-  assert.match(meosDemoDataCode, /bsn: "ORP-BSN-44499819"/);
-  assert.match(meosDemoDataCode, /fingerprint: "ORP-V-38445989"/);
-  assert.match(meosDemoDataCode, /licenses: \["Theorie", "Auto", "Motor", "Vrachtwagen", "Vaarbewijs", "Vliegbrevet"\]/);
+
   assert.doesNotMatch(meosClientCode, /fingerprint: "VN-/);
   assert.doesNotMatch(meosClientCode, /bsn: "\d+"/);
   assert.doesNotMatch(meosClientCode, /Zorgpas|Tol pas|Eerste Hulp Pas|Heli Vliegbrevet|Auto Rijbewijs|Motor Rijbewijs|Vrachtwagen Rijbewijs/);
@@ -508,7 +493,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.ok(vehicleDetailCode.indexOf("Voertuig informatie") < vehicleDetailCode.indexOf("APK Status"));
   assert.ok(vehicleDetailCode.indexOf("Voertuig informatie") < vehicleDetailCode.indexOf("WOK status"));
   assert.ok(vehicleDetailCode.indexOf("Voertuig informatie") < vehicleDetailCode.indexOf("Gestolen"));
-  assert.match(meosDemoDataCode, /stolenReason: "Aangifte diefstal bij Vespucci"/);
+
   assert.doesNotMatch(meosClientCode, /Eigenaar openen|data-owner-profile/);
   assert.match(serverCode, /meos\.orpoverheid\.nl/);
   assert.match(serverCode, /"meos\.html", "meos\.css", "meos\.js", "lspd\.html", "lspd\.css"/);
@@ -694,21 +679,9 @@ test("LSPD MDT preview keeps its branding isolated from the primary MEOS shell",
   assert.equal(logo.subarray(1, 4).toString("ascii"), "PNG");
 });
 
-test("MEOS demo dataset adds fifty varied fake accounts", () => {
-  const people = loadMeosPeopleForTest();
-  const demoPeople = people.slice(3);
-
-  assert.equal(people.length, 53);
-  assert.equal(demoPeople.length, 50);
-  assert.equal(new Set(demoPeople.map((person) => person.name)).size, 50);
-  assert.ok(demoPeople.every((person) => /^ORP-BSN-\d+$/.test(person.bsn)));
-  assert.ok(demoPeople.every((person) => /^ORP-V-\d+$/.test(person.fingerprint)));
-  assert.ok(demoPeople.some((person) => person.vehicles.length === 0));
-  assert.ok(demoPeople.reduce((total, person) => total + person.vehicles.length, 0) >= 70);
-  assert.ok(demoPeople.reduce((total, person) => total + person.records.length, 0) >= 70);
-  assert.ok(demoPeople.reduce((total, person) => total + person.notes.length, 0) >= 70);
-  assert.ok(demoPeople.reduce((total, person) => total + person.arrestWarrants.length, 0) >= 10);
-  assert.ok(demoPeople.some((person) => person.vehicles.some((vehicle) => vehicle.stolen === "Ja" && vehicle.stolenReason && vehicle.stolenDate)));
+test("MEOS starts without seeded people or generated cases", () => {
+  const store = require("../modules/meos-store-demo").createDemoMeosStore();
+  assert.deepEqual(store.people, []);
 });
 
 test("MEOS overheid host serves API routes before static fallback", async () => {
@@ -792,7 +765,7 @@ test("MEOS overheid host serves API routes before static fallback", async () => 
     assert.equal(icon.status, 200);
     assert.match(icon.headers.get("content-type") || "", /image\/png/);
 
-    for (const asset of ["/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js", "/meos/pages/burgerregister.js"]) {
+    for (const asset of ["/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js", "/meos/pages/burgerregister.js", "/meos/pages/desk.js", "/meos/pages/drafts.js"]) {
       const response = await fetch(`${overheidBaseUrl}${asset}`, {
         headers: { "x-forwarded-host": "meos.orpoverheid.nl" }
       });
@@ -911,7 +884,7 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
     assert.equal(lspdSession.status, 200);
     const lspdSessionPayload = await lspdSession.json();
     assert.equal(lspdSessionPayload.authenticated, true);
-    assert.equal(lspdSessionPayload.profile.name, "Jordan Hayes");
+    assert.equal(lspdSessionPayload.profile.name, "Public preview");
     assert.equal(lspdSessionPayload.profile.organizationKey, "lspd");
     assert.ok(lspdSessionPayload.csrfToken);
 
@@ -923,7 +896,7 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
     assert.equal(lspdDataPayload.authenticated, true);
     assert.equal(lspdDataPayload.data.dataSource.type, "demo");
     assert.equal(lspdDataPayload.data.dataSource.label, "LSPD public demo records");
-    assert.equal(lspdDataPayload.data.people.length, 53);
+    assert.equal(lspdDataPayload.data.people.length, 0);
     assert.doesNotMatch(JSON.stringify(lspdDataPayload), /test-pilot-only/);
     const privateSearch = await fetch(`${overheidBaseUrl}/api/meos/people?q=Voorbeeld`, {
       headers: { "x-forwarded-host": "meos.orpoverheid.nl" }
