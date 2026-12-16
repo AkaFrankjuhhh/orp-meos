@@ -39,6 +39,14 @@ export function renderDataHealthHtml({ health, loading = false, error = "", canV
   const checks = Array.isArray(health.checks) ? health.checks : [];
   const integrity = Array.isArray(health.integrity) ? health.integrity : [];
   const source = health.dataSource || {};
+  if (source.type === "orp") {
+    return `<article class="meos-panel">
+      <h2>ORP-burgerregister ${renderHealthPill(health.ok ? "ok" : "error", health.ok)}</h2>
+      <p>${escapeHtml(health.message)}</p>
+      <p>Zoeken op naam, BSN of vingerafdruk. Voertuigen, woningen, rijbewijzen en signaleringen zijn niet gekoppeld.</p>
+      <p>Registraties in de pilot blijven op deze MEOS-server.</p>
+    </article>`;
+  }
   const cacheText = cache.lastSnapshotSuccessAt
     ? `Laatste goede data: ${cache.lastSnapshotSuccessAt}`
     : "Nog geen succesvolle data-cache";

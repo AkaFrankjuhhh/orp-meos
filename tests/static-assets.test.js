@@ -181,8 +181,8 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(html, /id="meosProcessVerbalModal"/);
   assert.match(html, /\/assets\/meos-logo\.png\?v=20260818-site-logo/);
   assert.match(html, /meos\.css\?v=20260909-profile-fit/);
-  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20260909-profile-fit"/);
-  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20260909-profile-fit"\)/);
+  assert.match(html, /type="module" src="\/meos\/app\.js\?v=20261216-citizens"/);
+  assert.match(legacyScript, /import\("\/meos\/app\.js\?v=20261216-citizens"\)/);
   assert.match(script, /from "\.\/core\.js"/);
   assert.match(script, /from "\.\/api\.js"/);
   assert.match(script, /import \{ apiJson, setMeosCsrfToken \} from "\.\/api\.js"/);
@@ -278,7 +278,7 @@ test("MEOS concept is wired as primary overheid surface", () => {
   assert.match(meosClientCode, /\/api\/meos\/session/);
   assert.match(meosClientCode, /\/api\/meos\/logout/);
   assert.match(html, /meos\.css\?v=20260909-profile-fit/);
-  assert.match(html, /meos\/app\.js\?v=20260909-profile-fit/);
+  assert.match(html, /meos\/app\.js\?v=20261216-citizens/);
   assert.match(html, /id="generalNoteForm"/);
   assert.match(html, /id="generalNoteSave" type="submit"/);
   assert.match(meosClientCode, /\$\("#generalNoteForm"\)\?\.addEventListener\("submit", saveGeneralNote\)/);
@@ -792,7 +792,7 @@ test("MEOS overheid host serves API routes before static fallback", async () => 
     assert.equal(icon.status, 200);
     assert.match(icon.headers.get("content-type") || "", /image\/png/);
 
-    for (const asset of ["/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js"]) {
+    for (const asset of ["/meos/app.js", "/meos/core.js", "/meos/api.js", "/meos/pages/databron.js", "/meos/pages/burgerregister.js"]) {
       const response = await fetch(`${overheidBaseUrl}${asset}`, {
         headers: { "x-forwarded-host": "meos.orpoverheid.nl" }
       });
@@ -859,6 +859,8 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
       MEOS_APP_BASE_URL: "https://meos.orpoverheid.nl",
       MEOS_DISCORD_REDIRECT_URI: publicCallback,
       LSPD_MDT_PUBLIC_DEMO: "true",
+      MEOS_ORP_DISCORD_IDS: "100000000000000001",
+      ORP_API_KEY: "test-pilot-only",
       DISCORD_CLIENT_ID: "test-client-id",
       DISCORD_CLIENT_SECRET: "test-client-secret",
       DISCORD_GUILD_ID: "test-guild-id",
@@ -922,6 +924,11 @@ test("MEOS keeps Discord auth while the isolated LSPD demo is public", async () 
     assert.equal(lspdDataPayload.data.dataSource.type, "demo");
     assert.equal(lspdDataPayload.data.dataSource.label, "LSPD public demo records");
     assert.equal(lspdDataPayload.data.people.length, 53);
+    assert.doesNotMatch(JSON.stringify(lspdDataPayload), /test-pilot-only/);
+    const privateSearch = await fetch(`${overheidBaseUrl}/api/meos/people?q=Voorbeeld`, {
+      headers: { "x-forwarded-host": "meos.orpoverheid.nl" }
+    });
+    assert.equal(privateSearch.status, 401);
 
     const lspdSaveNote = await fetch(`${overheidBaseUrl}/api/meos/general-note`, {
       method: "PUT",

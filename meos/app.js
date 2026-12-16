@@ -12,6 +12,7 @@ import {
   todayMeosDate
 } from "./core.js";
 import { renderDataHealthHtml } from "./pages/databron.js";
+import { chosenCitizen, configureCitizenSearch, searchCitizens } from "./pages/burgerregister.js";
 
 (function () {
   const isLspdVariant = document.documentElement.dataset.meosVariant === "lspd";
@@ -22,6 +23,8 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   let meosDataLoaded = false;
   let meosDataError = "";
   let meosDataSource = null;
+  const usesCitizenSearch = () => !isLspdVariant && meosDataSource?.type === "orp";
+  let profileRequest;
   let arrestWarrants = null;
   let meosDataHealth = null;
   let meosDataHealthLoading = false;
@@ -269,6 +272,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function personSlug(person) {
+    if (usesCitizenSearch()) return person.id;
     const raw = String(person?.name || person?.id || "persoon").trim();
     const nameSlug = raw
       .normalize("NFD")
@@ -421,6 +425,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function clearSensitiveMeosState() {
+    profileRequest?.abort();
     people = [];
     activePersonId = "";
     activeVehiclePlate = "";
@@ -492,6 +497,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function renderDataSourceStatus() {
+    if (usesCitizenSearch()) return configureCitizenSearch(meosDataSource);
     const syncLine = $("#dashboardSyncLine");
     if (!syncLine) return;
     const label = meosDataSource?.label || "MEOS data";
@@ -1289,6 +1295,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       updatePersonInState(payload.person);
       closeWetboekRecordModal();
       renderProfile(payload.person?.id || personId, { updateUrl: false });
+      if (usesCitizenSearch()) return;
       renderPeople();
       renderWarrantOverview();
       renderQuickSearch();
@@ -1513,6 +1520,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function setPage(page, options = {}) {
+    profileRequest?.abort();
     if (page === "auditlog" && !canViewAudit()) page = "dashboard";
     if (page === "databron" && !canViewDataHealth()) page = "dashboard";
     if (page === "aangifte" && options.preserveProcessVerbalDraft !== true) resetAangifteDraft();
@@ -1524,12 +1532,16 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     updatePageUrl(page, options);
     if (page === "proces-verbaal") loadProcessVerbals();
     if (page === "aangifte") renderAangifteView();
-    if (page === "profile" || page === "vehicle") loadRelatedProcessVerbals();
+    if (!options.loadingProfile && (page === "profile" || page === "vehicle")) loadRelatedProcessVerbals();
     if (page === "auditlog") loadAuditLog();
     if (page === "databron") loadDataHealth();
   }
 
   function renderPeople() {
+    if (usesCitizenSearch()) return searchCitizens({
+      input: $("#personSearch"), field: $("#personSearchField").value,
+      target: $("#personResults"), count: $("#peopleCount"), configured: meosDataSource.configured
+    });
     const rows = filteredPeople();
     const count = $("#peopleCount");
     if (count) count.textContent = `${rows.length} ${rows.length === 1 ? "resultaat" : "resultaten"}`;
@@ -1812,6 +1824,30 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     setPage("vehicle", { nav: "voertuigen", vehicle, updateUrl: options.updateUrl });
   }
 
+  async function openCitizen(id, updateUrl = true) {
+    setPage("profile", { person: { id }, updateUrl, loadingProfile: true });
+    setMeosPeople([]);
+    const request = new AbortController();
+    profileRequest = request;
+    $("#profileView").innerHTML = '<div class="meos-empty">Persoon ophalen…</div>';
+    $("#profileBreadcrumb").textContent = "Personen / Profiel";
+    try {
+      const { person } = await apiJson("/api/meos/people/" + encodeURIComponent(id), {
+        signal: request.signal, cache: "no-store"
+      });
+      if (request.signal.aborted) return;
+      if (person?.id !== id) throw new Error("Dit profiel kon niet worden bevestigd.");
+      profileRequest = null;
+      setMeosPeople([person]);
+      renderProfile(id, { updateUrl: false });
+    } catch (error) {
+      if (!request.signal.aborted) {
+        profileRequest = null;
+        $("#profileView").innerHTML = '<div class="meos-empty">' + escapeHtml(error.message) + "</div>";
+      }
+    }
+  }
+
   function renderProfile(personId = activePersonId, options = {}) {
     const person = findPerson(personId);
     const target = $("#profileView");
@@ -1850,6 +1886,13 @@ import { renderDataHealthHtml } from "./pages/databron.js";
           <div class="meos-license-list">${person.licenses.map((license) => `<span>${escapeHtml(license)}</span>`).join("")}</div>
         </article>
 
+        ${usesCitizenSearch() ? `
+          <article class="meos-panel">
+            <h2>ORP-burgerregister</h2>
+            <p>Voertuigen, woningen, rijbewijzen en signaleringen zijn via deze koppeling onbekend.</p>
+            <p>Dit dossier toont alleen registraties uit de MEOS-pilot.</p>
+          </article>
+        ` : `
         <article class="meos-panel">
           <div class="meos-card-title">
             <h2>Voertuigen aantal: ${personVehicles.length}</h2>
@@ -1870,6 +1913,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
             </table>
           ` : '<div class="meos-empty">Geen huisvestigingen gevonden.</div>'}
         </article>
+        `}
       </div>
 
       <div class="meos-profile-col">
@@ -1949,6 +1993,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function renderVehicles() {
+    if (usesCitizenSearch()) return;
     const rows = filteredVehicles();
     const count = $("#vehicleCount");
     if (count) count.textContent = `${rows.length} ${rows.length === 1 ? "resultaat" : "resultaten"}`;
@@ -1981,6 +2026,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function renderWarrantOverview() {
+    if (usesCitizenSearch()) return;
     const warrants = activeArrestWarrants();
     const count = $("#warrantCount");
     if (count) count.textContent = `${warrants.length} ${warrants.length === 1 ? "bevel" : "bevelen"} actief`;
@@ -2081,6 +2127,12 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function processVerbalPersonFromFormData(data = {}) {
+    if (usesCitizenSearch()) {
+      return data.relatedPersonId ? {
+        id: data.relatedPersonId, name: data.subjectName, bsn: data.subjectBsn,
+        fingerprint: data.subjectFingerprint, birthDate: data.subjectBirthDate
+      } : null;
+    }
     return findPersonStrict(data.relatedPersonId)
       || processVerbalPersonFromSearch(data.subjectName)
       || processVerbalPersonFromSearch(data.subjectBsn)
@@ -2358,7 +2410,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   }
 
   function renderProcessVerbalPersonSuggestions(query, selectedPersonId = "", readonly = false) {
-    const suggestions = readonly ? [] : processVerbalPersonSuggestions(query)
+    const suggestions = readonly || usesCitizenSearch() ? [] : processVerbalPersonSuggestions(query)
       .filter((person) => person.id !== selectedPersonId);
     if (!suggestions.length) return '<div class="meos-pv-person-suggestions" data-pv-person-suggestions hidden></div>';
     return `<div class="meos-pv-person-suggestions" data-pv-person-suggestions>
@@ -2644,7 +2696,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       processVerbalState.relatedRows = [];
     } finally {
       processVerbalState.relatedLoading = false;
-      if (activePage === "profile") renderProfile(activePersonId, { updateUrl: false });
+      if (activePage === "profile" && !profileRequest && activePersonId) renderProfile(activePersonId, { updateUrl: false });
       if (activePage === "vehicle") renderVehicleDetail(activeVehiclePlate, { updateUrl: false });
     }
   }
@@ -2655,6 +2707,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     const name = normalize(person?.name);
     return processVerbalState.relatedRows.filter((row) => {
       const related = row.related || {};
+      if (usesCitizenSearch()) return related.personId === person.id;
       return related.personId === person.id
         || normalize(related.personBsn) === bsn
         || normalize(related.personFingerprint) === fingerprint
@@ -2701,14 +2754,25 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     field.value = value || "";
   }
 
+  const selectedCitizen = new WeakMap();
+
+  function updateCitizenTitle(form, person) {
+    const title = form.closest("#meosProcessVerbalModal")?.querySelector("#meosProcessVerbalModalTitle");
+    if (title) title.textContent = processVerbalConfig(form.elements.type.value).label + (person ? " voor " + person.name : "");
+  }
+
   function fillProcessVerbalPersonFields(form, person, overwrite = true) {
     if (!form || !person) return;
+    if (usesCitizenSearch()) {
+      selectedCitizen.set(form, person);
+      updateCitizenTitle(form, person);
+    }
     setProcessVerbalFieldValue(form, "relatedPersonId", person.id, true);
     setProcessVerbalFieldValue(form, "subjectName", person.name, overwrite);
     setProcessVerbalFieldValue(form, "subjectBirthDate", person.birthDate, overwrite);
     setProcessVerbalFieldValue(form, "subjectBsn", person.bsn, overwrite);
     setProcessVerbalFieldValue(form, "subjectFingerprint", person.fingerprint, overwrite);
-    const defaults = processVerbalFieldDefaultsForPerson(processVerbalState.activeType, person);
+    const defaults = processVerbalFieldDefaultsForPerson(form.elements.type.value, person);
     Object.entries(defaults).forEach(([name, value]) => setProcessVerbalFieldValue(form, name, value, false));
   }
 
@@ -2724,6 +2788,37 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   function syncProcessVerbalPersonFromInput(input) {
     const form = input?.closest?.("[data-process-verbal-form]");
     if (!form) return;
+    if (usesCitizenSearch()) {
+      const target = $("[data-pv-person-suggestions]", form);
+      if (processVerbalFormField(form, "relatedPersonId")?.value) {
+        const previous = formPayload(form);
+        // The input event already contains the new text. Use the original
+        // values to remove only generated fields, preserving free-form edits.
+        const initial = name => processVerbalFormField(form, name)?.defaultValue || "";
+        const oldPerson = selectedCitizen.get(form) || {
+          name: initial("subjectName"), bsn: initial("subjectBsn"),
+          fingerprint: initial("subjectFingerprint"), birthDate: initial("subjectBirthDate")
+        };
+        const defaults = processVerbalFieldDefaultsForPerson(previous.type, oldPerson);
+        selectedCitizen.delete(form);
+        updateCitizenTitle(form, null);
+        for (const [field, value] of Object.entries(defaults)) {
+          if (previous[field] === value) setProcessVerbalFieldValue(form, field, "", true);
+        }
+        for (const field of ["relatedPersonId", "subjectName", "subjectBsn", "subjectFingerprint", "subjectBirthDate"]) {
+          if (field !== input.name) setProcessVerbalFieldValue(form, field, "", true);
+        }
+      }
+      const field = { subjectBsn: "bsn", subjectFingerprint: "fingerprint" }[input.name] || "all";
+      if (target) {
+        const container = input.closest("label");
+        container.classList.add("meos-pv-person-search");
+        container.append(target);
+        searchCitizens({ input, target, field, pv: true, configured: meosDataSource.configured });
+      }
+      updateProcessVerbalPreview(form);
+      return;
+    }
     const data = formPayload(form);
     const person = processVerbalPersonFromFormData(data);
     if (person) {
@@ -2808,9 +2903,9 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     if (status === "definitief" && !window.confirm("Definitief opslaan? Dit PV kan daarna niet meer worden gewijzigd.")) return;
     processVerbalState.formError = "";
     const isModalForm = Boolean(form.closest("#meosProcessVerbalModal"));
-    setProcessVerbalBusy(true, form);
     try {
       const body = processVerbalDraftFromForm(form, status);
+      setProcessVerbalBusy(true, form);
       const id = form.dataset.processVerbalId || "";
       const payload = await apiJson(id ? `/api/meos/process-verbals/${encodeURIComponent(id)}` : "/api/meos/process-verbals", {
         method: id ? "PUT" : "POST",
@@ -2829,14 +2924,16 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       }
     } catch (error) {
       processVerbalState.formError = error.message || "Proces-verbaal opslaan is mislukt.";
-      if (isModalForm) renderProcessVerbalModal();
-      else renderActiveProcessVerbalView();
+      setFormError(form, processVerbalState.formError);
     } finally {
       setProcessVerbalBusy(false, form);
     }
   }
 
   function renderQuickSearch() {
+    if (usesCitizenSearch()) return searchCitizens({
+      input: $("#dashboardQuickSearch"), target: $("#dashboardSearchPreview"), configured: meosDataSource.configured
+    });
     if (!meosDataLoaded) {
       const target = $("#dashboardSearchPreview");
       if (target) target.innerHTML = `<div class="meos-empty">${escapeHtml(meosDataError || "MEOS data laden...")}</div>`;
@@ -2866,6 +2963,8 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     if (path === "/" || first === "meos" || first === "dashboard") return { page: "dashboard", replace: path === "/" || first === "meos" };
     if (first === "personen" && segments[1]) {
       const slug = decodeURIComponent(segments.slice(1).join("-"));
+      if (usesCitizenSearch()) return /^ORP-BSN-\d{8}$/i.test(slug)
+        ? { page: "profile", personId: slug.toUpperCase() } : { page: "personen", replace: true };
       const person = findPersonBySlug(slug);
       return person ? { page: "profile", personId: person.id } : { page: "personen", replace: true };
     }
@@ -2888,6 +2987,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
   function applyRouteFromLocation() {
     const route = routeFromLocation();
     if (route.page === "profile") {
+      if (usesCitizenSearch()) return openCitizen(route.personId, false);
       renderProfile(route.personId, { updateUrl: false });
     } else if (route.page === "vehicle") {
       renderVehicleDetail(route.vehiclePlate, { updateUrl: false });
@@ -2924,14 +3024,17 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       ? `/api/meos/people/${encodeURIComponent(personId)}/records`
       : `/api/meos/people/${encodeURIComponent(personId)}/notes`;
     setFormError(form, "");
+    const body = formPayload(form);
     setFormBusy(form, true);
     try {
       const payload = await apiJson(path, {
         method: "POST",
-        body: formPayload(form)
+        body
       });
+      if (usesCitizenSearch() && (activePage !== "profile" || activePersonId !== personId)) return;
       updatePersonInState(payload.person);
       renderProfile(payload.person?.id || personId, { updateUrl: false });
+      if (usesCitizenSearch()) return;
       renderPeople();
       renderWarrantOverview();
       renderQuickSearch();
@@ -2963,8 +3066,10 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       const payload = await apiJson(`/api/meos/people/${encodeURIComponent(personId)}/${collection}/${encodeURIComponent(entryId)}`, {
         method: "DELETE"
       });
+      if (usesCitizenSearch() && (activePage !== "profile" || activePersonId !== personId)) return;
       updatePersonInState(payload.person);
       renderProfile(payload.person?.id || personId, { updateUrl: false });
+      if (usesCitizenSearch()) return;
       renderPeople();
       renderWarrantOverview();
       renderQuickSearch();
@@ -3053,6 +3158,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       const openProfile = event.target.closest("[data-open-profile]");
       if (openProfile) {
         const personId = openProfile.dataset.openProfile || "";
+        if (usesCitizenSearch()) return openCitizen(personId);
         const person = people.find((candidate) => candidate.id === personId) || findPersonBySlug(personId);
         if (!person) return;
         const contextVehicle = openProfile.dataset.openProfileVehicle || "";
@@ -3079,7 +3185,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
       const selectPvPerson = event.target.closest("[data-pv-person-select]");
       if (selectPvPerson) {
         const form = selectPvPerson.closest("[data-process-verbal-form]");
-        const person = findPersonStrict(selectPvPerson.dataset.pvPersonSelect);
+        const person = usesCitizenSearch() ? chosenCitizen(selectPvPerson) : findPersonStrict(selectPvPerson.dataset.pvPersonSelect);
         fillProcessVerbalPersonFields(form, person);
         const suggestions = form ? $("[data-pv-person-suggestions]", form) : null;
         if (suggestions) suggestions.hidden = true;
@@ -3265,7 +3371,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
 
     document.addEventListener("input", (event) => {
       handleWetboekRecordInput(event);
-      if (event.target.matches?.("[data-pv-person-search]")) {
+      if (!usesCitizenSearch() && event.target.matches?.("[data-pv-person-search]")) {
         renderPersonSuggestionsForInput(event.target);
       }
       if (event.target.matches?.("[data-pv-person-search], [data-pv-person-identity]")) {
@@ -3287,7 +3393,7 @@ import { renderDataHealthHtml } from "./pages/databron.js";
     document.addEventListener("change", (event) => {
       handleWetboekRecordChange(event);
       if (event.target.matches?.("[data-pv-person-search], [data-pv-person-identity]")) {
-        syncProcessVerbalPersonFromInput(event.target);
+        if (!usesCitizenSearch()) syncProcessVerbalPersonFromInput(event.target);
         return;
       }
       if (event.target.closest?.("[data-process-verbal-form]")) updateProcessVerbalPreview(event.target.closest("[data-process-verbal-form]"));

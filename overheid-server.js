@@ -7,6 +7,7 @@ const { createHttpResponder, createJsonBodyReader, serveWhitelistedStatic, shoul
 const { portalIdentityForDiscordId, hasPortalIdentityDatabase, portalPersonDisplayName } = require("./modules/side-tasks-portal-identity");
 const { createMeosApiRoutes } = require("./modules/meos-api-routes");
 const { createMeosStore, getMeosStore, meosStoreConfigFromEnv } = require("./modules/meos-store");
+const { OrpMeosStore, usesOrpPilot } = require("./modules/meos-store-orp");
 const { calculateWetboekPenalty } = require("./modules/meos-penalty-engine");
 const { createMeosAuditStore } = require("./modules/meos-audit-store");
 
@@ -287,11 +288,16 @@ function requireMeosCsrf(req, session) {
 
 async function appendMeosAudit(req, session, action, details = {}) {
   if (session?.publicDemo) return null;
+  const pilot = usesOrpPilot(forwardedHost(req), session);
+  if (pilot) {
+    // Keep an audit trail without making citizen details searchable by non-pilot staff.
+    details = { source: "orp", status: details.status, field: details.field };
+  }
   const entry = {
     at: new Date().toISOString(),
     action,
     method: req.method,
-    path: req.url,
+    path: pilot ? req.url.split("?")[0].replace(/\/people\/[^/]+/, "/people/:id") : req.url,
     host: forwardedHost(req),
     ip: meosClientIp(req),
     userAgent: String(req.headers["user-agent"] || "").slice(0, 240),
@@ -340,8 +346,14 @@ function isLspdPublicDemoRequest(req) {
   return isLspdMdtHost(req) && lspdPublicDemoEnabled();
 }
 
-function meosStoreForRequest(req) {
-  return isLspdPublicDemoRequest(req) ? lspdDemoStore : getMeosStore();
+let orpPilotStore;
+function meosStoreForRequest(req, session) {
+  if (isLspdPublicDemoRequest(req)) return lspdDemoStore;
+  if (usesOrpPilot(forwardedHost(req), session)) {
+    orpPilotStore ||= new OrpMeosStore();
+    return orpPilotStore;
+  }
+  return getMeosStore();
 }
 
 function isMeosHost(req) {
@@ -1140,7 +1152,7 @@ async function sendMeosStoreResponse(req, res, action, details, handler, options
   try {
     await refreshMeosSessionAuthorization(session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
-    const payload = await handler(meosStoreForRequest(req), session);
+    const payload = await handler(meosStoreForRequest(req, session), session);
     await appendMeosAudit(req, session, action, details);
     sendJson(res, 200, {
       ok: true,
@@ -1180,7 +1192,7 @@ async function sendMeosMutationResponse(req, res, action, details, handler, opti
     requireMeosCsrf(req, session);
     if (options.permission) requireMeosPermission(session, options.permission, options.permissionMessage);
     const body = options.readBody === false ? {} : await readMeosBody(req);
-    const payload = await handler(meosStoreForRequest(req), session, body);
+    const payload = await handler(meosStoreForRequest(req, session), session, body);
     await appendMeosAudit(req, session, action, {
       ...details,
       personId: payload.person?.id || "",
@@ -1287,7 +1299,9 @@ const { handleMeosApiRoute } = createMeosApiRoutes({
   sendHtml,
   writeHeadSecure,
   getMeosStore,
-  meosStoreConfigFromEnv,
+  meosSourceForSession: (req, session) => usesOrpPilot(forwardedHost(req), session)
+    ? meosStoreForRequest(req, session).source
+    : meosStoreConfigFromEnv(),
   sendMeosStoreResponse,
   sendMeosWetboekResponse,
   sendMeosMutationResponse,

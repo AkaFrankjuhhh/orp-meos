@@ -220,7 +220,7 @@ class FiveMMeosStore {
     this.caseDataPath = path.resolve(options.caseDataPath || process.env.MEOS_CASE_DATA_PATH || "meos-case-data.json");
     this.driver = String(options.driver || process.env.MEOS_FIVEM_DB_DRIVER || "postgres").trim().toLowerCase();
     this.framework = String(options.framework || process.env.MEOS_FIVEM_FRAMEWORK || "custom").trim().toLowerCase();
-    this.caseRepository = options.caseRepository || (String(process.env.MEOS_CASE_DATABASE_URL || "").trim()
+    this.caseRepository = options.caseRepository || (!options.localCasesOnly && String(process.env.MEOS_CASE_DATABASE_URL || "").trim()
       ? createPostgresMeosCaseRepository({ databaseUrl: process.env.MEOS_CASE_DATABASE_URL })
       : null);
     this.playersView = sqlIdentifier(options.playersView || process.env.MEOS_FIVEM_PLAYERS_VIEW || options.peopleView || process.env.MEOS_FIVEM_PEOPLE_VIEW, "meos_people_view");
@@ -537,7 +537,7 @@ class FiveMMeosStore {
     await fs.mkdir(path.dirname(this.caseDataPath), { recursive: true });
     const tempPath = `${this.caseDataPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      await fs.writeFile(tempPath, `${JSON.stringify(normalizeCaseData(data), null, 2)}\n`, "utf8");
+      await fs.writeFile(tempPath, `${JSON.stringify(normalizeCaseData(data), null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
       await fs.rename(tempPath, this.caseDataPath);
     } finally {
       await fs.unlink(tempPath).catch((error) => {

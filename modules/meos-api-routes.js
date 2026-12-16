@@ -10,7 +10,7 @@ function createMeosApiRoutes(context = {}) {
     sendHtml,
     writeHeadSecure,
     getMeosStore,
-    meosStoreConfigFromEnv,
+    meosSourceForSession,
     sendMeosStoreResponse,
     sendMeosWetboekResponse,
     sendMeosMutationResponse,
@@ -133,7 +133,7 @@ function createMeosApiRoutes(context = {}) {
       sendJson(res, 200, {
         ok: true,
         authenticated: true,
-        dataSource: meosStoreConfigFromEnv(),
+        dataSource: meosSourceForSession(req, session),
         session: {
           createdAt: session.createdAt,
           expiresAt: new Date(session.expiresAt).toISOString()
@@ -382,6 +382,7 @@ function createMeosApiRoutes(context = {}) {
       const query = searchQueryFromUrl(url);
       const limit = url.searchParams.get("limit") || "";
       await sendMeosStoreResponse(req, res, "vehicles.list", { query, limit }, async (store) => ({
+        ...(store.source?.capabilities?.vehicles === false ? { available: false } : {}),
         vehicles: await store.listVehicles({ query, limit })
       }));
       return true;
@@ -390,6 +391,9 @@ function createMeosApiRoutes(context = {}) {
     if (url.pathname.startsWith("/api/meos/vehicles/") && req.method === "GET") {
       const value = meosPathParam(url.pathname, "/api/meos/vehicles/");
       await sendMeosStoreResponse(req, res, "vehicles.detail", { value }, async (store) => {
+        if (store.source?.capabilities?.vehicles === false) {
+          throw Object.assign(new Error("Het burgerregister levert geen voertuiggegevens."), { status: 409 });
+        }
         const vehicle = await store.getVehicle(value);
         if (!vehicle) {
           const error = new Error("Voertuig niet gevonden.");
@@ -404,6 +408,7 @@ function createMeosApiRoutes(context = {}) {
     if (url.pathname === "/api/meos/warrants" && req.method === "GET") {
       const limit = url.searchParams.get("limit") || "";
       await sendMeosStoreResponse(req, res, "warrants.list", { limit }, async (store) => ({
+        ...(store.source?.capabilities?.warrants === false ? { available: false } : {}),
         warrants: await store.listWarrants({ limit })
       }));
       return true;
